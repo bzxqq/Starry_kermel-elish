@@ -72,37 +72,38 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
 
           path = Path("build_kernel.sh")
           source = path.read_text()
 
-          # Switch the upstream KernelSU setup hook to SukiSU Nova.
-          source, setup_count = re.subn(
-              r'https://raw\\.githubusercontent\\.com/ReSukiSU/ReSukiSU/main/kernel/setup\\.sh',
-              'https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh',
-              source,
-          )
-          if setup_count != 1:
-              raise SystemExit(f"Expected one ReSukiSU setup URL, found {setup_count}.")
+          old_url = "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh"
+          new_url = "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh"
+          if source.count(old_url) != 1:
+              raise SystemExit("Expected exactly one ReSukiSU setup URL.")
+          source = source.replace(old_url, new_url)
 
-          # SukiSU Nova main branch requires KPROBES and EXT4_FS.
-          source, config_count = re.subn(
-              r'(-e KSU\\s*\\\\?\\n\\s*-e THREAD_INFO_IN_TASK)\\s*\\\\?\\n\\s*-e KSU_SUSFS',
-              r'\\1 \\\\n            -e KPROBES \\\\n            -e EXT4_FS',
-              source,
-          )
-          if config_count != 1:
-              raise SystemExit(f"Expected one KernelSU config block, found {config_count}.")
+          # SukiSU Nova main branch requires CONFIG_KPROBES and CONFIG_EXT4_FS.
+          lines = source.splitlines()
+          matches = [
+              i for i in range(len(lines) - 2)
+              if lines[i].strip() == "-e KSU \\"
+              and lines[i + 1].strip() == "-e THREAD_INFO_IN_TASK \\"
+              and lines[i + 2].strip() == "-e KSU_SUSFS"
+          ]
+          if len(matches) != 1:
+              raise SystemExit(f"Expected one KSU/SUSFS config block, found {len(matches)}.")
+          i = matches[0]
+          lines[i:i + 3] = [
+              "            -e KSU \\",
+              "            -e THREAD_INFO_IN_TASK \\",
+              "            -e KPROBES \\",
+              "            -e EXT4_FS",
+          ]
+          source = "\\n".join(lines) + "\\n"
 
-          # Ensure generated ZIP metadata identifies the actual root implementation.
-          source, name_count = re.subn(
-              r'KSU_ZIP_STR="ReSukiSU-SuSFS"',
-              'KSU_ZIP_STR="SukiSU-Nova"',
-              source,
-          )
-          if name_count != 1:
-              raise SystemExit(f"Expected one legacy ZIP label, found {name_count}.")
+          if source.count('KSU_ZIP_STR="ReSukiSU-SuSFS"') != 1:
+              raise SystemExit("Expected exactly one legacy AnyKernel3 ZIP label.")
+          source = source.replace('KSU_ZIP_STR="ReSukiSU-SuSFS"', 'KSU_ZIP_STR="SukiSU-Nova"')
 
           path.write_text(source)
           print("SukiSU Nova setup, required Kconfig options, and ZIP label configured.")
@@ -117,7 +118,7 @@ jobs:
           grep -q 'Packaging to AnyKernel3' build_kernel.sh
           grep -q 'KSU_ZIP_STR="SukiSU-Nova"' build_kernel.sh
           echo "[+] SukiSU Nova configured without SUSFS; AnyKernel3 packaging retained."
-      
+
       - name: Build elish MIUI/HyperOS kernel
         working-directory: kernel
         shell: bash
