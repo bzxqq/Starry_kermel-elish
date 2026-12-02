@@ -67,6 +67,52 @@ jobs:
           test -f arch/arm64/configs/elish_defconfig
           test -f build_kernel.sh
 
+      - name: Disable AnyKernel3 packaging
+        working-directory: kernel
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("build_kernel.sh")
+          source = path.read_text()
+
+          source, setup_count = re.subn(
+              r"# ==========================================\n"
+              r"# AnyKernel3 Setup\n"
+              r"# ==========================================.*?"
+              r"(?=# ==========================================\n"
+              r"# Modular Build Function)",
+              "# ==========================================\n"
+              "# AnyKernel3 packaging disabled; export raw kernel images.\n"
+              "# ==========================================\n\n",
+              source,
+              count=1,
+              flags=re.S,
+          )
+          if setup_count != 1:
+              raise SystemExit("Could not safely locate AnyKernel3 setup block.")
+
+          source, package_count = re.subn(
+              r'^\s*echo "\[\*\] Packaging to AnyKernel3 \(\$OS_TYPE\)..."'
+              r".*?(?=^\s*else\n\s*echo \"\[-\] \$OS_TYPE Build Failed)",
+              '        echo "[*] Skipping AnyKernel3 packaging; raw Image/DTB outputs will be collected."\n',
+              source,
+              count=1,
+              flags=re.M | re.S,
+          )
+          if package_count != 1:
+              raise SystemExit("Could not safely locate AnyKernel3 packaging block.")
+
+          path.write_text(source)
+          print("AnyKernel3 setup and ZIP packaging removed from build_kernel.sh.")
+          PY
+
+          if grep -nE 'AnyKernel3 Setup|Packaging to AnyKernel3|zip -r9' build_kernel.sh; then
+            echo "AnyKernel3 packaging references remain; refusing to build."
+            exit 1
+          fi
+
       - name: Build elish MIUI/HyperOS kernel
         working-directory: kernel
         shell: bash
@@ -80,23 +126,26 @@ jobs:
           else
             bash build_kernel.sh elish miui 2>&1 | tee ../build.log
           fi
+          test -s out_miui/arch/arm64/boot/Image
+          test -s out_miui/arch/arm64/boot/dtb
 
-      - name: Collect build outputs
+      - name: Collect raw kernel and device-tree outputs
         if: always()
         run: |
           mkdir -p artifacts
           cp -f build.log artifacts/ 2>/dev/null || true
           cp -f kernel-source-commit.txt artifacts/ 2>/dev/null || true
           cp -f kernel/out_miui/.config artifacts/kernel-config 2>/dev/null || true
-          cp -f kernel/out_miui/arch/arm64/boot/Image artifacts/ 2>/dev/null || true
-          cp -f kernel/out_miui/arch/arm64/boot/dtb artifacts/ 2>/dev/null || true
-          find kernel -maxdepth 1 -type f -name '*.zip' -exec cp -f {} artifacts/ \; 2>/dev/null || true
+          cp -f kernel/out_miui/arch/arm64/boot/Image artifacts/Image 2>/dev/null || true
+          cp -f kernel/out_miui/arch/arm64/boot/dtb artifacts/dtb 2>/dev/null || true
+          cp -f kernel/out_miui/arch/arm64/boot/dtbo.img artifacts/dtbo.img 2>/dev/null || true
+          test ! -s artifacts/dtb || file artifacts/dtb
 
-      - name: Upload kernel artifacts
+      - name: Upload raw kernel and DTB artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: StarryKernel-elish-HyperOS-${{ github.run_number }}
+          name: StarryKernel-elish-HyperOS-raw-${{ github.run_number }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 14
