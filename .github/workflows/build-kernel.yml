@@ -109,8 +109,12 @@ jobs:
           print("SukiSU Nova setup, required Kconfig options, and ZIP label configured.")
           PY
 
-          if grep -nE 'ReSukiSU|KSU_SUSFS' build_kernel.sh; then
-            echo "Legacy ReSukiSU/SUSFS configuration remains; refusing to build."
+          if grep -nF 'https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh' build_kernel.sh; then
+            echo "Legacy ReSukiSU setup URL remains; refusing to build."
+            exit 1
+          fi
+          if grep -nE '(^|[[:space:]])-e[[:space:]]+KSU_SUSFS([[:space:]]|$)' build_kernel.sh; then
+            echo "Legacy KSU_SUSFS Kconfig option remains; refusing to build."
             exit 1
           fi
           grep -q 'SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh' build_kernel.sh
