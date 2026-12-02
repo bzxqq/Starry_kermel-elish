@@ -82,7 +82,7 @@ jobs:
               raise SystemExit("Expected exactly one ReSukiSU setup URL.")
           source = source.replace(old_url, new_url)
 
-          # KernelSU Next main branch requires CONFIG_KPROBES and CONFIG_EXT4_FS.
+          # KernelSU Next setup requires CONFIG_KPROBES.
           lines = source.splitlines()
           matches = [
               i for i in range(len(lines) - 2)
@@ -97,7 +97,6 @@ jobs:
               "            -e KSU \\",
               "            -e THREAD_INFO_IN_TASK \\",
               "            -e KPROBES \\",
-              "            -e EXT4_FS",
           ]
           source = "\n".join(lines) + "\n"
 
@@ -117,7 +116,7 @@ jobs:
             echo "Legacy KSU_SUSFS Kconfig option remains; refusing to build."
             exit 1
           fi
-          grep -q 'KernelSU-Next/KernelSU-Next/main/kernel/setup.sh' build_kernel.sh
+          grep -q 'KernelSU-Next/KernelSU-Next/next/kernel/setup.sh' build_kernel.sh
           grep -q 'AnyKernel3 Setup' build_kernel.sh
           grep -q 'Packaging to AnyKernel3' build_kernel.sh
           grep -q 'KSU_ZIP_STR="KernelSU-Next"' build_kernel.sh
@@ -127,11 +126,11 @@ jobs:
         working-directory: kernel
         shell: bash
         env:
-          ENABLE_SUKISU_NOVA: ${{ inputs.enable_ksu_next }}
+          ENABLE_KSU_NEXT: ${{ inputs.enable_ksu_next }}
         run: |
           set -o pipefail
           ccache -M 5G
-          if [[ "$ENABLE_SUKISU_NOVA" == "true" ]]; then
+          if [[ "$ENABLE_KSU_NEXT" == "true" ]]; then
             bash build_kernel.sh elish ksu miui 2>&1 | tee ../build.log
           else
             bash build_kernel.sh elish miui 2>&1 | tee ../build.log
