@@ -138,35 +138,6 @@ jobs:
           test -s out_miui/arch/arm64/boot/Image
           test -s out_miui/arch/arm64/boot/dtb
 
-      - name: Package AnyKernel3 ZIP
-        if: success()
-        env:
-          ENABLE_KSU_NEXT: ${{ inputs.enable_ksu_next }}
-        run: |
-          set -euo pipefail
-          git clone --depth=1 --single-branch --branch kona https://github.com/AstideLabs/AnyKernel3.git AnyKernel3
-          mkdir -p AnyKernel3/kernels/miui artifacts
-          cp -f kernel/out_miui/arch/arm64/boot/Image AnyKernel3/kernels/miui/Image
-          cp -f kernel/out_miui/arch/arm64/boot/dtb AnyKernel3/kernels/miui/dtb
-          if [[ -s kernel/out_miui/arch/arm64/boot/dtbo.img ]]; then
-            cp -f kernel/out_miui/arch/arm64/boot/dtbo.img AnyKernel3/kernels/miui/dtbo.img
-          fi
-          if grep -q '^device.name1=' AnyKernel3/anykernel.sh; then
-            sed -i 's/^device.name1=.*/device.name1=elish/' AnyKernel3/anykernel.sh
-          else
-            echo "device.name1=elish" >> AnyKernel3/anykernel.sh
-          fi
-          if [[ "$ENABLE_KSU_NEXT" == "true" ]]; then
-            KSU_LABEL="KernelSU-Next"
-          else
-            KSU_LABEL="NoKernelSU"
-          fi
-          (
-            cd AnyKernel3
-            zip -r9 "$GITHUB_WORKSPACE/artifacts/StarryKernel_elish_HyperOS_${KSU_LABEL}_AK3_${GITHUB_RUN_NUMBER}.zip" . -x '.git/*' '.git/**'
-          )
-          test -s "artifacts/StarryKernel_elish_HyperOS_${KSU_LABEL}_AK3_${GITHUB_RUN_NUMBER}.zip"
-
       - name: Collect raw kernel and device-tree outputs
         if: always()
         run: |
@@ -177,9 +148,10 @@ jobs:
           cp -f kernel/out_miui/arch/arm64/boot/Image artifacts/Image 2>/dev/null || true
           cp -f kernel/out_miui/arch/arm64/boot/dtb artifacts/dtb 2>/dev/null || true
           cp -f kernel/out_miui/arch/arm64/boot/dtbo.img artifacts/dtbo.img 2>/dev/null || true
+          find kernel -maxdepth 1 -type f -name '*.zip' -exec cp -f {} artifacts/ \; 2>/dev/null || true
           test ! -s artifacts/dtb || file artifacts/dtb
 
-      - name: Upload kernel images and manually packaged AnyKernel3 ZIP
+      - name: Upload kernel images and upstream AnyKernel3 ZIP
         if: always()
         uses: actions/upload-artifact@v4
         with:
