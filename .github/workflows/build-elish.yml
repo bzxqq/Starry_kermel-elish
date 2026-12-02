@@ -1,0 +1,100 @@
+name: Build elish HyperOS Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_su:
+        description: "Integrate ReSukiSU + SuSFS (optional)"
+        required: true
+        type: choice
+        options:
+          - "no"
+          - "yes"
+        default: "no"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: elish-hyperos-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: elish / MIUI-HyperOS / Android 15-17
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache cpio curl flex git libelf-dev \
+            libssl-dev lz4 python-is-python3 rsync tar unzip wget zip zstd
+
+      - name: Checkout upstream kernel source
+        env:
+          UPSTREAM_REPO: LKGeek-Team/kernel_xiaomi_sm8250
+          UPSTREAM_BRANCH: android17-aptusitu
+        run: |
+          git clone --depth=1 --single-branch --branch "$UPSTREAM_BRANCH" \
+            "https://github.com/$UPSTREAM_REPO.git" kernel
+          cd kernel
+          echo "UPSTREAM_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          test -f build_kernel.sh
+          test -f arch/arm64/configs/elish_defconfig
+
+      - name: Download ZyC-Clang 16
+        run: |
+          mkdir -p "$HOME/zyc-clang"
+          wget -q --show-progress \
+            https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz \
+            -O /tmp/zyc-clang.tar.gz
+          tar -xzf /tmp/zyc-clang.tar.gz -C "$HOME/zyc-clang"
+          test -x "$HOME/zyc-clang/bin/clang"
+          "$HOME/zyc-clang/bin/clang" --version
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache_mikernel
+          key: elish-miui-clang16-${{ runner.os }}-${{ env.UPSTREAM_COMMIT }}
+          restore-keys: |
+            elish-miui-clang16-${{ runner.os }}-
+
+      - name: Build elish MIUI-HyperOS kernel
+        working-directory: kernel
+        env:
+          KERNEL_SU: ${{ inputs.kernel_su }}
+        run: |
+          set -o pipefail
+          if [ "$KERNEL_SU" = "yes" ]; then
+            bash build_kernel.sh elish ksu miui 2>&1 | tee ../build.log
+          else
+            bash build_kernel.sh elish miui 2>&1 | tee ../build.log
+          fi
+          shopt -s nullglob
+          packages=(FZKernel_MIUI_elish_*.zip)
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "No AnyKernel3 package was produced."
+            exit 1
+          fi
+          mkdir -p ../artifacts
+          cp "${packages[@]}" ../artifacts/
+          cp out_miui/arch/arm64/boot/Image ../artifacts/ 2>/dev/null || true
+          cp out_miui/.config ../artifacts/kernel.config 2>/dev/null || true
+          printf 'Upstream: %s\nCommit: %s\nDevice: elish\nVariant: MIUI/HyperOS\nKernelSU: %s\n' \
+            "LKGeek-Team/kernel_xiaomi_sm8250" "$UPSTREAM_COMMIT" "$KERNEL_SU" \
+            > ../artifacts/BUILD_INFO.txt
+
+      - name: Upload kernel artifacts and build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Starry-elish-HyperOS-${{ github.run_number }}
+          path: |
+            artifacts/
+            build.log
+          if-no-files-found: warn
+          retention-days: 14
