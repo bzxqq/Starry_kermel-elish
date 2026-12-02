@@ -111,12 +111,12 @@ jobs:
         fi
           '''
           new_payload = '''        # Official AnyKernel3 expects kernel and DTB images in the ZIP root.
-                  cp "${OUT_DIR}/arch/arm64/boot/Image" anykernel/
-                  cp "${OUT_DIR}/arch/arm64/boot/dtb" anykernel/
+        cp "${OUT_DIR}/arch/arm64/boot/Image" anykernel/
+        cp "${OUT_DIR}/arch/arm64/boot/dtb" anykernel/
 
-                  if [ -f "${OUT_DIR}/arch/arm64/boot/dtbo.img" ]; then
-                      cp "${OUT_DIR}/arch/arm64/boot/dtbo.img" anykernel/
-                  fi
+        if [ -f "${OUT_DIR}/arch/arm64/boot/dtbo.img" ]; then
+            cp "${OUT_DIR}/arch/arm64/boot/dtbo.img" anykernel/
+        fi
           '''
           if old_payload not in source:
               raise SystemExit("Could not find the expected upstream AnyKernel3 payload block; refusing to patch.")
