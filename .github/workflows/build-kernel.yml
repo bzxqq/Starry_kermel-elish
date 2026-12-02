@@ -3,8 +3,8 @@ name: Build Starry Kernel (elish · HyperOS)
 on:
   workflow_dispatch:
     inputs:
-      enable_sukisu_nova:
-        description: "在内核中集成 SukiSU Nova（不含 SUSFS）（首次建议关闭，先验证基础构建）"
+      enable_ksu_next:
+        description: "在内核中集成 KernelSU Next（不含 SUSFS）（首次建议关闭，先验证基础构建）"
         required: true
         type: choice
         options:
@@ -67,7 +67,7 @@ jobs:
           test -f arch/arm64/configs/elish_defconfig
           test -f build_kernel.sh
 
-      - name: Configure SukiSU Nova and AnyKernel3 packaging
+      - name: Configure KernelSU Next and AnyKernel3 packaging
         working-directory: kernel
         run: |
           python3 - <<'PY'
@@ -77,12 +77,12 @@ jobs:
           source = path.read_text()
 
           old_url = "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh"
-          new_url = "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh"
+          new_url = "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           if source.count(old_url) != 1:
               raise SystemExit("Expected exactly one ReSukiSU setup URL.")
           source = source.replace(old_url, new_url)
 
-          # SukiSU Nova main branch requires CONFIG_KPROBES and CONFIG_EXT4_FS.
+          # KernelSU Next main branch requires CONFIG_KPROBES and CONFIG_EXT4_FS.
           lines = source.splitlines()
           matches = [
               i for i in range(len(lines) - 2)
@@ -103,10 +103,10 @@ jobs:
 
           if source.count('KSU_ZIP_STR="ReSukiSU-SuSFS"') != 1:
               raise SystemExit("Expected exactly one legacy AnyKernel3 ZIP label.")
-          source = source.replace('KSU_ZIP_STR="ReSukiSU-SuSFS"', 'KSU_ZIP_STR="SukiSU-Nova"')
+          source = source.replace('KSU_ZIP_STR="ReSukiSU-SuSFS"', 'KSU_ZIP_STR="KernelSU-Next"')
 
           path.write_text(source)
-          print("SukiSU Nova setup, required Kconfig options, and ZIP label configured.")
+          print("KernelSU Next setup, required Kconfig options, and ZIP label configured.")
           PY
 
           if grep -nF 'https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh' build_kernel.sh; then
@@ -117,17 +117,17 @@ jobs:
             echo "Legacy KSU_SUSFS Kconfig option remains; refusing to build."
             exit 1
           fi
-          grep -q 'SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh' build_kernel.sh
+          grep -q 'KernelSU-Next/KernelSU-Next/main/kernel/setup.sh' build_kernel.sh
           grep -q 'AnyKernel3 Setup' build_kernel.sh
           grep -q 'Packaging to AnyKernel3' build_kernel.sh
-          grep -q 'KSU_ZIP_STR="SukiSU-Nova"' build_kernel.sh
-          echo "[+] SukiSU Nova configured without SUSFS; AnyKernel3 packaging retained."
+          grep -q 'KSU_ZIP_STR="KernelSU-Next"' build_kernel.sh
+          echo "[+] KernelSU Next configured without SUSFS; AnyKernel3 packaging retained."
 
       - name: Build elish MIUI/HyperOS kernel
         working-directory: kernel
         shell: bash
         env:
-          ENABLE_SUKISU_NOVA: ${{ inputs.enable_sukisu_nova }}
+          ENABLE_SUKISU_NOVA: ${{ inputs.enable_ksu_next }}
         run: |
           set -o pipefail
           ccache -M 5G
@@ -156,7 +156,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: StarryKernel-elish-HyperOS-SukiSU-Nova-AK3-${{ github.run_number }}
+          name: StarryKernel-elish-HyperOS-KernelSU-Next-AK3-${{ github.run_number }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 14
