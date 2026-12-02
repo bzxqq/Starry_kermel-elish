@@ -106,7 +106,7 @@ jobs:
           lines[i:i + 3] = [
               "            -e KSU \\",
               "            -e THREAD_INFO_IN_TASK \\",
-              "            -e KPROBES \\",
+              "            -e KPROBES",
           ]
           source = "\n".join(lines) + "\n"
 
@@ -115,7 +115,9 @@ jobs:
           source = source.replace('KSU_ZIP_STR="ReSukiSU-SuSFS"', 'KSU_ZIP_STR="KernelSU-Next"')
 
           path.write_text(source)
-          print("KernelSU Next setup, required Kconfig options, and ZIP label configured.")
+          import subprocess
+          subprocess.run(["bash", "-n", str(path)], check=True)
+          print("KernelSU Next setup, required Kconfig options, ZIP label, and bash syntax validated.")
           PY
 
           if grep -nF 'https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh' build_kernel.sh; then
