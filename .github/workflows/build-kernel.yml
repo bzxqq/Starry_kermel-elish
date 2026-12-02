@@ -99,7 +99,7 @@ jobs:
               "            -e KPROBES \\",
               "            -e EXT4_FS",
           ]
-          source = "\\n".join(lines) + "\\n"
+          source = "\n".join(lines) + "\n"
 
           if source.count('KSU_ZIP_STR="ReSukiSU-SuSFS"') != 1:
               raise SystemExit("Expected exactly one legacy AnyKernel3 ZIP label.")
