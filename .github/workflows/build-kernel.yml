@@ -1,0 +1,102 @@
+name: Build Starry Kernel (elish · HyperOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      enable_resukisu:
+        description: "在内核中集成 ReSukiSU + SuSFS（首次建议关闭，先验证基础构建）"
+        required: true
+        type: choice
+        options:
+          - "false"
+          - "true"
+        default: "false"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: starry-kernel-elish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build elish MIUI/HyperOS kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    env:
+      KERNEL_REPO: https://github.com/LKGeek-Team/kernel_xiaomi_sm8250.git
+      KERNEL_BRANCH: android17-aptusitu
+      TOOLCHAIN_URL: https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz
+      CCACHE_DIR: ~/.cache/ccache_mikernel
+
+    steps:
+      - name: Checkout workflow repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev \
+            cpio git curl wget zip unzip python-is-python3 \
+            ccache rsync dwarves device-tree-compiler
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache_mikernel
+          key: elish-kernel-ccache-${{ runner.os }}-${{ env.KERNEL_BRANCH }}-${{ github.run_id }}
+          restore-keys: |
+            elish-kernel-ccache-${{ runner.os }}-${{ env.KERNEL_BRANCH }}-
+
+      - name: Download ZyC-Clang 16
+        run: |
+          mkdir -p "$HOME/zyc-clang"
+          wget -q "$TOOLCHAIN_URL" -O /tmp/zyc-clang.tar.gz
+          tar -xzf /tmp/zyc-clang.tar.gz -C "$HOME/zyc-clang"
+          test -x "$HOME/zyc-clang/bin/clang"
+          "$HOME/zyc-clang/bin/clang" --version
+
+      - name: Clone kernel source
+        run: |
+          git clone --depth=1 --single-branch --branch "$KERNEL_BRANCH" "$KERNEL_REPO" kernel
+          cd kernel
+          git rev-parse HEAD | tee ../kernel-source-commit.txt
+          test -f arch/arm64/configs/elish_defconfig
+          test -f build_kernel.sh
+
+      - name: Build elish MIUI/HyperOS kernel
+        working-directory: kernel
+        shell: bash
+        env:
+          ENABLE_RESUKISU: ${{ inputs.enable_resukisu }}
+        run: |
+          set -o pipefail
+          ccache -M 5G
+          if [[ "$ENABLE_RESUKISU" == "true" ]]; then
+            bash build_kernel.sh elish ksu miui 2>&1 | tee ../build.log
+          else
+            bash build_kernel.sh elish miui 2>&1 | tee ../build.log
+          fi
+
+      - name: Collect build outputs
+        if: always()
+        run: |
+          mkdir -p artifacts
+          cp -f build.log artifacts/ 2>/dev/null || true
+          cp -f kernel-source-commit.txt artifacts/ 2>/dev/null || true
+          cp -f kernel/out_miui/.config artifacts/kernel-config 2>/dev/null || true
+          cp -f kernel/out_miui/arch/arm64/boot/Image artifacts/ 2>/dev/null || true
+          cp -f kernel/out_miui/arch/arm64/boot/dtb artifacts/ 2>/dev/null || true
+          find kernel -maxdepth 1 -type f -name '*.zip' -exec cp -f {} artifacts/ \; 2>/dev/null || true
+
+      - name: Upload kernel artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: StarryKernel-elish-HyperOS-${{ github.run_number }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
