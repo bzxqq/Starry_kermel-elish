@@ -76,6 +76,16 @@ jobs:
           path = Path("build_kernel.sh")
           source = path.read_text()
 
+          # AstideLabs/AnyKernel3 is unavailable; use the public osm0sis upstream.
+          old_ak3 = "https://github.com/AstideLabs/AnyKernel3"
+          new_ak3 = "https://github.com/osm0sis/AnyKernel3"
+          if source.count(old_ak3) != 1:
+              raise SystemExit("Expected exactly one AstideLabs AnyKernel3 clone URL.")
+          source = source.replace(old_ak3, new_ak3)
+          if source.count("-b kona") != 1:
+              raise SystemExit("Expected exactly one AnyKernel3 kona branch selector.")
+          source = source.replace("-b kona", "-b master")
+
           old_url = "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh"
           new_url = "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           if source.count(old_url) != 1:
