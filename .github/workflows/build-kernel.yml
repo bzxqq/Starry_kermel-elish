@@ -3,8 +3,8 @@ name: Build Starry Kernel (elish · HyperOS)
 on:
   workflow_dispatch:
     inputs:
-      enable_resukisu:
-        description: "在内核中集成 ReSukiSU + SuSFS（首次建议关闭，先验证基础构建）"
+      enable_sukisu_nova:
+        description: "在内核中集成 SukiSU Nova（不含 SUSFS）（首次建议关闭，先验证基础构建）"
         required: true
         type: choice
         options:
@@ -113,15 +113,25 @@ jobs:
             exit 1
           fi
 
+          echo "[*] Switching KernelSU integration to SukiSU Nova (without SUSFS)..."
+          sed -i 's#https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh#https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh#' build_kernel.sh
+          sed -i 's/[[:space:]]*-e KSU_SUSFS[[:space:]]*/ /g' build_kernel.sh
+          if grep -nE 'ReSukiSU|KSU_SUSFS' build_kernel.sh; then
+            echo "Legacy ReSukiSU/SUSFS configuration remains; refusing to build."
+            exit 1
+          fi
+          grep -q 'SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh' build_kernel.sh
+          echo "[+] SukiSU Nova setup URL configured; SUSFS disabled."
+
       - name: Build elish MIUI/HyperOS kernel
         working-directory: kernel
         shell: bash
         env:
-          ENABLE_RESUKISU: ${{ inputs.enable_resukisu }}
+          ENABLE_SUKISU_NOVA: ${{ inputs.enable_sukisu_nova }}
         run: |
           set -o pipefail
           ccache -M 5G
-          if [[ "$ENABLE_RESUKISU" == "true" ]]; then
+          if [[ "$ENABLE_SUKISU_NOVA" == "true" ]]; then
             bash build_kernel.sh elish ksu miui 2>&1 | tee ../build.log
           else
             bash build_kernel.sh elish miui 2>&1 | tee ../build.log
