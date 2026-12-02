@@ -67,7 +67,7 @@ jobs:
           test -f arch/arm64/configs/elish_defconfig
           test -f build_kernel.sh
 
-      - name: Disable AnyKernel3 packaging
+      - name: Configure SukiSU Nova and AnyKernel3 packaging
         working-directory: kernel
         run: |
           python3 - <<'PY'
@@ -77,52 +77,47 @@ jobs:
           path = Path("build_kernel.sh")
           source = path.read_text()
 
+          # Switch the upstream KernelSU setup hook to SukiSU Nova.
           source, setup_count = re.subn(
-              r"# ==========================================\n"
-              r"# AnyKernel3 Setup\n"
-              r"# ==========================================.*?"
-              r"(?=# ==========================================\n"
-              r"# Modular Build Function)",
-              "# ==========================================\n"
-              "# AnyKernel3 packaging disabled; export raw kernel images.\n"
-              "# ==========================================\n\n",
+              r'https://raw\\.githubusercontent\\.com/ReSukiSU/ReSukiSU/main/kernel/setup\\.sh',
+              'https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh',
               source,
-              count=1,
-              flags=re.S,
           )
           if setup_count != 1:
-              raise SystemExit("Could not safely locate AnyKernel3 setup block.")
+              raise SystemExit(f"Expected one ReSukiSU setup URL, found {setup_count}.")
 
-          source, package_count = re.subn(
-              r'^\s*echo "\[\*\] Packaging to AnyKernel3 \(\$OS_TYPE\)..."'
-              r".*?(?=^\s*else\n\s*echo \"\[-\] \$OS_TYPE Build Failed)",
-              '        echo "[*] Skipping AnyKernel3 packaging; raw Image/DTB outputs will be collected."\n',
+          # SukiSU Nova main branch requires KPROBES and EXT4_FS.
+          source, config_count = re.subn(
+              r'(-e KSU\\s*\\\\?\\n\\s*-e THREAD_INFO_IN_TASK)\\s*\\\\?\\n\\s*-e KSU_SUSFS',
+              r'\\1 \\\\n            -e KPROBES \\\\n            -e EXT4_FS',
               source,
-              count=1,
-              flags=re.M | re.S,
           )
-          if package_count != 1:
-              raise SystemExit("Could not safely locate AnyKernel3 packaging block.")
+          if config_count != 1:
+              raise SystemExit(f"Expected one KernelSU config block, found {config_count}.")
+
+          # Ensure generated ZIP metadata identifies the actual root implementation.
+          source, name_count = re.subn(
+              r'KSU_ZIP_STR="ReSukiSU-SuSFS"',
+              'KSU_ZIP_STR="SukiSU-Nova"',
+              source,
+          )
+          if name_count != 1:
+              raise SystemExit(f"Expected one legacy ZIP label, found {name_count}.")
 
           path.write_text(source)
-          print("AnyKernel3 setup and ZIP packaging removed from build_kernel.sh.")
+          print("SukiSU Nova setup, required Kconfig options, and ZIP label configured.")
           PY
 
-          if grep -nE 'AnyKernel3 Setup|Packaging to AnyKernel3|zip -r9' build_kernel.sh; then
-            echo "AnyKernel3 packaging references remain; refusing to build."
-            exit 1
-          fi
-
-          echo "[*] Switching KernelSU integration to SukiSU Nova (without SUSFS)..."
-          sed -i 's#https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh#https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh#' build_kernel.sh
-          sed -i 's/[[:space:]]*-e KSU_SUSFS[[:space:]]*/ /g' build_kernel.sh
           if grep -nE 'ReSukiSU|KSU_SUSFS' build_kernel.sh; then
             echo "Legacy ReSukiSU/SUSFS configuration remains; refusing to build."
             exit 1
           fi
           grep -q 'SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh' build_kernel.sh
-          echo "[+] SukiSU Nova setup URL configured; SUSFS disabled."
-
+          grep -q 'AnyKernel3 Setup' build_kernel.sh
+          grep -q 'Packaging to AnyKernel3' build_kernel.sh
+          grep -q 'KSU_ZIP_STR="SukiSU-Nova"' build_kernel.sh
+          echo "[+] SukiSU Nova configured without SUSFS; AnyKernel3 packaging retained."
+      
       - name: Build elish MIUI/HyperOS kernel
         working-directory: kernel
         shell: bash
@@ -149,13 +144,14 @@ jobs:
           cp -f kernel/out_miui/arch/arm64/boot/Image artifacts/Image 2>/dev/null || true
           cp -f kernel/out_miui/arch/arm64/boot/dtb artifacts/dtb 2>/dev/null || true
           cp -f kernel/out_miui/arch/arm64/boot/dtbo.img artifacts/dtbo.img 2>/dev/null || true
+          find kernel -maxdepth 1 -type f -name '*.zip' -exec cp -f {} artifacts/ \\; 2>/dev/null || true
           test ! -s artifacts/dtb || file artifacts/dtb
 
-      - name: Upload raw kernel and DTB artifacts
+      - name: Upload kernel images and AnyKernel3 ZIP
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: StarryKernel-elish-HyperOS-raw-${{ github.run_number }}
+          name: StarryKernel-elish-HyperOS-SukiSU-Nova-AK3-${{ github.run_number }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 14
