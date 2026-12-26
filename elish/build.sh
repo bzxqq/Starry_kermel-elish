@@ -2,6 +2,7 @@
 set -euo pipefail
 root=$PWD
 cd kernel
+git init -q
 git apply "$root/elish/mglru.patch"
 export ARCH=arm64
 args=(O=out CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy
