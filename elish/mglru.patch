@@ -416,10 +416,10 @@ index 2f8bbd9..1a850e8 100644
  
  
 diff --git a/fs/exec.c b/fs/exec.c
-index f0def1b..37c50c1 100644
+index 6b4f82d..f5c4354 100644
 --- a/fs/exec.c
 +++ b/fs/exec.c
-@@ -1034,6 +1034,7 @@ static int exec_mmap(struct mm_struct *mm)
+@@ -1040,6 +1040,7 @@ static int exec_mmap(struct mm_struct *mm)
  	active_mm = tsk->active_mm;
  	tsk->active_mm = mm;
  	tsk->mm = mm;
@@ -427,7 +427,7 @@ index f0def1b..37c50c1 100644
  	/*
  	 * This prevents preemption while active_mm is being loaded and
  	 * it and mm are being updated, which could cause problems for
-@@ -1046,6 +1047,7 @@ static int exec_mmap(struct mm_struct *mm)
+@@ -1052,6 +1053,7 @@ static int exec_mmap(struct mm_struct *mm)
  	activate_mm(active_mm, mm);
  	if (IS_ENABLED(CONFIG_ARCH_WANT_IRQS_OFF_ACTIVATE_MM))
  		local_irq_enable();
@@ -436,7 +436,7 @@ index f0def1b..37c50c1 100644
  	vmacache_flush(tsk);
  	task_unlock(tsk);
 diff --git a/fs/fuse/dev.c b/fs/fuse/dev.c
-index 117ff60..c366e6d 100644
+index cfdb345..6d2fc09 100644
 --- a/fs/fuse/dev.c
 +++ b/fs/fuse/dev.c
 @@ -799,7 +799,7 @@ static int fuse_check_page(struct page *page)
@@ -449,7 +449,7 @@ index 117ff60..c366e6d 100644
  		return 1;
  	}
 diff --git a/include/linux/cgroup.h b/include/linux/cgroup.h
-index 8f2246e..a5e9c7f 100644
+index fb03362..27a685c 100644
 --- a/include/linux/cgroup.h
 +++ b/include/linux/cgroup.h
 @@ -429,6 +429,18 @@ static inline void cgroup_put(struct cgroup *cgrp)
@@ -489,10 +489,10 @@ index 8f2246e..a5e9c7f 100644
  					 struct task_struct *t) { return 0; }
  static inline int cgroupstats_build(struct cgroupstats *stats,
 diff --git a/include/linux/memcontrol.h b/include/linux/memcontrol.h
-index 06f3bae..5f0f02f 100644
+index 79e3e3a..05c775e 100644
 --- a/include/linux/memcontrol.h
 +++ b/include/linux/memcontrol.h
-@@ -311,6 +311,11 @@ struct mem_cgroup {
+@@ -315,6 +315,11 @@ struct mem_cgroup {
  	struct list_head event_list;
  	spinlock_t event_list_lock;
  
@@ -504,7 +504,7 @@ index 06f3bae..5f0f02f 100644
  	struct mem_cgroup_per_node *nodeinfo[0];
  	/* WARNING: nodeinfo must be the last member here */
  };
-@@ -655,6 +660,23 @@ struct mem_cgroup *lock_page_memcg(struct page *page);
+@@ -563,6 +568,23 @@ struct mem_cgroup *lock_page_memcg(struct page *page);
  void __unlock_page_memcg(struct mem_cgroup *memcg);
  void unlock_page_memcg(struct page *page);
  
@@ -528,7 +528,7 @@ index 06f3bae..5f0f02f 100644
  /*
   * idx can be of type enum memcg_stat_item or node_stat_item.
   * Keep in sync with memcg_exact_page_state().
-@@ -1122,6 +1144,18 @@ static inline void unlock_page_memcg(struct page *page)
+@@ -1002,6 +1024,18 @@ static inline void unlock_page_memcg(struct page *page)
  {
  }
  
@@ -547,7 +547,7 @@ index 06f3bae..5f0f02f 100644
  static inline void mem_cgroup_handle_over_high(void)
  {
  }
-@@ -1226,6 +1260,12 @@ static inline void mem_cgroup_split_huge_fixup(struct page *head)
+@@ -1106,6 +1140,12 @@ static inline void mem_cgroup_split_huge_fixup(struct page *head)
  {
  }
  
@@ -561,7 +561,7 @@ index 06f3bae..5f0f02f 100644
  				      enum vm_event_item idx,
  				      unsigned long count)
 diff --git a/include/linux/mm.h b/include/linux/mm.h
-index acd9ba2..8618eb3 100644
+index 3b95175..a4fc763 100644
 --- a/include/linux/mm.h
 +++ b/include/linux/mm.h
 @@ -912,6 +912,8 @@ vm_fault_t finish_mkwrite_fault(struct vm_fault *vmf);
@@ -573,7 +573,7 @@ index acd9ba2..8618eb3 100644
  
  /*
   * Define the bit shifts to access each section.  For non-existent
-@@ -1441,6 +1443,8 @@ void unmap_vmas(struct mmu_gather *tlb, struct vm_area_struct *start_vma,
+@@ -1463,6 +1465,8 @@ void unmap_vmas(struct mmu_gather *tlb, struct vm_area_struct *start_vma,
   * (see the comment on walk_page_range() for more details)
   */
  struct mm_walk {
@@ -926,7 +926,7 @@ index 10191c2..0739dea 100644
 +}
  #endif
 diff --git a/include/linux/mm_types.h b/include/linux/mm_types.h
-index 8a483a8..7460942 100644
+index 7efc7a0..aae8e8a 100644
 --- a/include/linux/mm_types.h
 +++ b/include/linux/mm_types.h
 @@ -3,6 +3,7 @@
@@ -1366,7 +1366,7 @@ index 7128373..0e87422 100644
  #endif
  
 diff --git a/include/linux/page-flags.h b/include/linux/page-flags.h
-index 372a66d..0749218 100644
+index 260c442..bbda923 100644
 --- a/include/linux/page-flags.h
 +++ b/include/linux/page-flags.h
 @@ -279,6 +279,7 @@ PAGEFLAG(Referenced, referenced, PF_HEAD)
@@ -1377,7 +1377,7 @@ index 372a66d..0749218 100644
  PAGEFLAG(Active, active, PF_HEAD) __CLEARPAGEFLAG(Active, active, PF_HEAD)
  	TESTCLEARFLAG(Active, active, PF_HEAD)
  PAGEFLAG(Workingset, workingset, PF_HEAD)
-@@ -763,7 +764,7 @@ static inline void ClearPageSlabPfmemalloc(struct page *page)
+@@ -770,7 +771,7 @@ static inline void ClearPageSlabPfmemalloc(struct page *page)
  	 1UL << PG_private	| 1UL << PG_private_2	|	\
  	 1UL << PG_writeback	| 1UL << PG_reserved	|	\
  	 1UL << PG_slab		| 1UL << PG_active 	|	\
@@ -1386,7 +1386,7 @@ index 372a66d..0749218 100644
  
  /*
   * Flags checked when a page is prepped for return by the page allocator.
-@@ -774,7 +775,7 @@ static inline void ClearPageSlabPfmemalloc(struct page *page)
+@@ -781,7 +782,7 @@ static inline void ClearPageSlabPfmemalloc(struct page *page)
   * alloc-free cycle to prevent from reusing the page.
   */
  #define PAGE_FLAGS_CHECK_AT_PREP	\
@@ -1396,12 +1396,12 @@ index 372a66d..0749218 100644
  #define PAGE_FLAGS_PRIVATE				\
  	(1UL << PG_private | 1UL << PG_private_2)
 diff --git a/include/linux/sched.h b/include/linux/sched.h
-index 0286498..bc11de9 100644
+index 2379bd5..0eac7da 100644
 --- a/include/linux/sched.h
 +++ b/include/linux/sched.h
-@@ -1001,6 +1001,10 @@ struct task_struct {
- #ifdef CONFIG_MEMCG
- 	unsigned			in_user_fault:1;
+@@ -1007,6 +1007,10 @@ struct task_struct {
+ 	unsigned			memcg_kmem_skip_account:1;
+ #endif
  #endif
 +#ifdef CONFIG_LRU_GEN
 +	/* whether the LRU algorithm may apply to this access */
@@ -1510,10 +1510,10 @@ index ace4026..ad37bad 100644
  extern struct cgroup_subsys *cgroup_subsys[];
  extern struct list_head cgroup_roots;
 diff --git a/kernel/exit.c b/kernel/exit.c
-index 0b3f4c6..e0679b0 100644
+index 2fa2b63..ece336e 100644
 --- a/kernel/exit.c
 +++ b/kernel/exit.c
-@@ -539,6 +539,7 @@ assign_new_owner:
+@@ -547,6 +547,7 @@ assign_new_owner:
  		goto retry;
  	}
  	mm->owner = c;
@@ -1522,10 +1522,10 @@ index 0b3f4c6..e0679b0 100644
  	put_task_struct(c);
  }
 diff --git a/kernel/fork.c b/kernel/fork.c
-index d65e76c..bd106ae 100644
+index 63ace52..c5a9e69 100644
 --- a/kernel/fork.c
 +++ b/kernel/fork.c
-@@ -1046,6 +1046,7 @@ static struct mm_struct *mm_init(struct mm_struct *mm, struct task_struct *p,
+@@ -1005,6 +1005,7 @@ static struct mm_struct *mm_init(struct mm_struct *mm, struct task_struct *p,
  		goto fail_nocontext;
  
  	mm->user_ns = get_user_ns(user_ns);
@@ -1533,7 +1533,7 @@ index d65e76c..bd106ae 100644
  	return mm;
  
  fail_nocontext:
-@@ -1088,6 +1089,7 @@ static inline void __mmput(struct mm_struct *mm)
+@@ -1047,6 +1048,7 @@ static inline void __mmput(struct mm_struct *mm)
  	}
  	if (mm->binfmt)
  		module_put(mm->binfmt->module);
@@ -1541,11 +1541,11 @@ index d65e76c..bd106ae 100644
  	mmdrop(mm);
  }
  
-@@ -2423,6 +2425,13 @@ long _do_fork(struct kernel_clone_args *args)
- 		get_task_struct(p);
- 	}
+@@ -2412,6 +2414,13 @@ long _do_fork(unsigned long clone_flags,
+ 	p->sf_binder_task = 0;
+ #endif
  
-+	if (IS_ENABLED(CONFIG_LRU_GEN) && !(clone_flags & CLONE_VM)) {
++	if (IS_ENABLED(CONFIG_LRU_GEN) && p->mm && !(clone_flags & CLONE_VM)) {
 +		/* lock the task to synchronize with memcg migration */
 +		task_lock(p);
 +		lru_gen_add_mm(p->mm);
@@ -1555,24 +1555,11 @@ index d65e76c..bd106ae 100644
  	wake_up_new_task(p);
  
  	/* forking complete and child started to run, tell ptracer */
-diff --git a/kernel/memremap.c b/kernel/memremap.c
-index 0376ebb..331baad 100644
---- a/kernel/memremap.c
-+++ b/kernel/memremap.c
-@@ -392,6 +392,8 @@ void __put_devmap_managed_page(struct page *page)
- 	 * holds a reference on the page.
- 	 */
- 	if (count == 1) {
-+		/* Clear Active bit in case of parallel mark_page_accessed */
-+		__ClearPageActive(page);
- 		__ClearPageWaiters(page);
- 
- 		mem_cgroup_uncharge(page);
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 50e5b37..c8e4bd0 100644
+index 0ce68a0..583e3c8 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
-@@ -3634,8 +3634,10 @@ context_switch(struct rq *rq, struct task_struct *prev,
+@@ -3674,8 +3674,10 @@ context_switch(struct rq *rq, struct task_struct *prev,
  		next->active_mm = oldmm;
  		mmgrab(oldmm);
  		enter_lazy_tlb(oldmm, next);
@@ -1585,10 +1572,10 @@ index 50e5b37..c8e4bd0 100644
  	if (!prev->mm) {
  		prev->active_mm = NULL;
 diff --git a/mm/Kconfig b/mm/Kconfig
-index 255d024..cf27d6d 100644
+index 4a80d89..92fd735 100644
 --- a/mm/Kconfig
 +++ b/mm/Kconfig
-@@ -843,6 +843,32 @@ config GUP_BENCHMARK
+@@ -836,6 +836,32 @@ config GUP_BENCHMARK
  config ARCH_HAS_PTE_SPECIAL
  	bool
  
@@ -1622,7 +1609,7 @@ index 255d024..cf27d6d 100644
  
  config PROCESS_RECLAIM
 diff --git a/mm/compaction.c b/mm/compaction.c
-index 10f14fe..5c98961 100644
+index cc29764..fe26d69 100644
 --- a/mm/compaction.c
 +++ b/mm/compaction.c
 @@ -868,6 +868,7 @@ isolate_migratepages_block(struct compact_control *cc, unsigned long low_pfn,
@@ -1723,10 +1710,10 @@ index 10f14fe..5c98961 100644
  	/*
  	 * Updated the cached scanner pfn once the pageblock has been scanned
 diff --git a/mm/huge_memory.c b/mm/huge_memory.c
-index ba6578a..8027acb 100644
+index 27a4acb..aaffd8d 100644
 --- a/mm/huge_memory.c
 +++ b/mm/huge_memory.c
-@@ -2489,7 +2489,8 @@ static void __split_huge_page_tail(struct page *head, int tail,
+@@ -2471,7 +2471,8 @@ static void __split_huge_page_tail(struct page *head, int tail,
  			 (1L << PG_workingset) |
  			 (1L << PG_locked) |
  			 (1L << PG_unevictable) |
@@ -1737,10 +1724,10 @@ index ba6578a..8027acb 100644
  	/* ->mapping in first tail page is compound_mapcount */
  	VM_BUG_ON_PAGE(tail > 2 && page_tail->mapping != TAIL_MAPPING,
 diff --git a/mm/memcontrol.c b/mm/memcontrol.c
-index 1c6598f..21630eb 100644
+index 879a8a2..e6de79d 100644
 --- a/mm/memcontrol.c
 +++ b/mm/memcontrol.c
-@@ -1185,12 +1185,14 @@ void mem_cgroup_update_lru_size(struct lruvec *lruvec, enum lru_list lru,
+@@ -1184,12 +1184,14 @@ void mem_cgroup_update_lru_size(struct lruvec *lruvec, enum lru_list lru,
  		*lru_size += nr_pages;
  
  	size = *lru_size;
@@ -1755,7 +1742,7 @@ index 1c6598f..21630eb 100644
  
  	if (nr_pages > 0)
  		*lru_size += nr_pages;
-@@ -2400,7 +2402,7 @@ static void lock_page_lru(struct page *page, int *isolated)
+@@ -2399,7 +2401,7 @@ static void lock_page_lru(struct page *page, int *isolated)
  
  		lruvec = mem_cgroup_page_lruvec(page, zone->zone_pgdat);
  		ClearPageLRU(page);
@@ -1764,7 +1751,7 @@ index 1c6598f..21630eb 100644
  		*isolated = 1;
  	} else
  		*isolated = 0;
-@@ -2416,7 +2418,7 @@ static void unlock_page_lru(struct page *page, int isolated)
+@@ -2415,7 +2417,7 @@ static void unlock_page_lru(struct page *page, int isolated)
  		lruvec = mem_cgroup_page_lruvec(page, zone->zone_pgdat);
  		VM_BUG_ON_PAGE(PageLRU(page), page);
  		SetPageLRU(page);
@@ -1773,13 +1760,13 @@ index 1c6598f..21630eb 100644
  	}
  	spin_unlock_irq(zone_lru_lock(zone));
  }
-@@ -2448,6 +2450,7 @@ static void commit_charge(struct page *page, struct mem_cgroup *memcg,
+@@ -2447,6 +2449,7 @@ static void commit_charge(struct page *page, struct mem_cgroup *memcg,
  	 *
  	 * - a page cache insertion, a swapin fault, or a migration
  	 *   have the page locked
 +	 * - mem_cgroup_trylock_pages()
  	 */
- 	page->memcg_data = (unsigned long)memcg;
+ 	page->mem_cgroup = memcg;
  
 @@ -3523,8 +3526,8 @@ static int memcg_stat_show(struct seq_file *m, void *v)
  		pg_data_t *pgdat;
@@ -1808,7 +1795,7 @@ index 1c6598f..21630eb 100644
  	return memcg;
  fail:
  	mem_cgroup_id_remove(memcg);
-@@ -5457,6 +5462,29 @@ static void mem_cgroup_move_task(void)
+@@ -5446,6 +5451,29 @@ static void mem_cgroup_move_task(void)
  }
  #endif
  
@@ -1838,7 +1825,7 @@ index 1c6598f..21630eb 100644
  /*
   * Cgroup retains root cgroups across [un]mount cycles making it necessary
   * to verify whether we're attached to the default hierarchy on each mount
-@@ -5826,6 +5854,7 @@ struct cgroup_subsys memory_cgrp_subsys = {
+@@ -5815,6 +5843,7 @@ struct cgroup_subsys memory_cgrp_subsys = {
  	.css_free = mem_cgroup_css_free,
  	.css_reset = mem_cgroup_css_reset,
  	.can_attach = mem_cgroup_can_attach,
@@ -1847,7 +1834,7 @@ index 1c6598f..21630eb 100644
  	.post_attach = mem_cgroup_move_task,
  	.bind = mem_cgroup_bind,
 diff --git a/mm/memory.c b/mm/memory.c
-index be59eee..9d31739 100644
+index dbd3f9e..ec85303 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
 @@ -40,6 +40,7 @@
@@ -1858,7 +1845,7 @@ index be59eee..9d31739 100644
  #include <linux/sched/mm.h>
  #include <linux/sched/coredump.h>
  #include <linux/sched/numa_balancing.h>
-@@ -2844,6 +2845,29 @@ void unmap_mapping_range(struct address_space *mapping,
+@@ -2848,6 +2849,29 @@ void unmap_mapping_range(struct address_space *mapping,
  }
  EXPORT_SYMBOL(unmap_mapping_range);
  
@@ -1888,7 +1875,7 @@ index be59eee..9d31739 100644
  /*
   * We enter with non-exclusive mmap_sem (to exclude vma changes,
   * but allow concurrent faults), and pte mapped but not yet locked.
-@@ -3030,7 +3054,8 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
+@@ -3034,7 +3058,8 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
  	} else {
  		do_page_add_anon_rmap(page, vma, vmf->address, exclusive);
  		mem_cgroup_commit_charge(page, memcg, true, false);
@@ -1898,7 +1885,7 @@ index be59eee..9d31739 100644
  	}
  
  	swap_free(entry);
-@@ -4192,11 +4217,15 @@ vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address,
+@@ -4187,11 +4212,15 @@ vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address,
  	if (flags & FAULT_FLAG_USER)
  		mem_cgroup_enter_user_fault();
  
@@ -1973,10 +1960,10 @@ index 4dd4f96..97ead93 100644
  
  #if defined(CONFIG_NUMA_BALANCING) && !defined(LAST_CPUPID_NOT_IN_PAGE_FLAGS)
 diff --git a/mm/page_alloc.c b/mm/page_alloc.c
-index 22748e7..fcf2162 100644
+index c93c3d2..24b042a 100644
 --- a/mm/page_alloc.c
 +++ b/mm/page_alloc.c
-@@ -4256,7 +4256,7 @@ static int
+@@ -4265,7 +4265,7 @@ static int
  __perform_reclaim(gfp_t gfp_mask, unsigned int order,
  					const struct alloc_context *ac)
  {
@@ -2036,7 +2023,7 @@ index 1cb77bc..7c0d7cd 100644
  						pvmw.pte)) {
  				/*
 diff --git a/mm/swap.c b/mm/swap.c
-index 5d9d102..359acaf 100644
+index 6356246..337fdbb 100644
 --- a/mm/swap.c
 +++ b/mm/swap.c
 @@ -65,9 +65,8 @@ static void __page_cache_release(struct page *page)
@@ -2232,8 +2219,8 @@ index 5d9d102..359acaf 100644
 +			__clear_page_lru_flags(page);
  		}
  
- 		__ClearPageWaiters(page);
-@@ -843,17 +884,14 @@ void lru_add_page_tail(struct page *page, struct page *page_tail,
+ 		/* Clear Active bit in case of parallel mark_page_accessed */
+@@ -845,17 +886,14 @@ void lru_add_page_tail(struct page *page, struct page *page_tail,
  		get_page(page_tail);
  		list_add_tail(&page_tail->lru, list);
  	} else {
@@ -2254,7 +2241,7 @@ index 5d9d102..359acaf 100644
  	}
  
  	if (!PageUnevictable(page))
-@@ -864,7 +902,6 @@ void lru_add_page_tail(struct page *page, struct page *page_tail,
+@@ -866,7 +904,6 @@ void lru_add_page_tail(struct page *page, struct page *page_tail,
  static void __pagevec_lru_add_fn(struct page *page, struct lruvec *lruvec,
  				 void *arg)
  {
@@ -2262,7 +2249,7 @@ index 5d9d102..359acaf 100644
  	int was_unevictable = TestClearPageUnevictable(page);
  
  	VM_BUG_ON_PAGE(PageLRU(page), page);
-@@ -899,21 +936,19 @@ static void __pagevec_lru_add_fn(struct page *page, struct lruvec *lruvec,
+@@ -901,21 +938,19 @@ static void __pagevec_lru_add_fn(struct page *page, struct lruvec *lruvec,
  	smp_mb();
  
  	if (page_evictable(page)) {
@@ -2287,7 +2274,7 @@ index 5d9d102..359acaf 100644
  
  /*
 diff --git a/mm/swapfile.c b/mm/swapfile.c
-index 17a98ef..37cdb05 100644
+index 543cb53..b9f6e35 100644
 --- a/mm/swapfile.c
 +++ b/mm/swapfile.c
 @@ -6,6 +6,7 @@
@@ -2319,7 +2306,7 @@ index 17a98ef..37cdb05 100644
  		mmap_read_lock(mm);
  		lock_page(page);
 diff --git a/mm/vmscan.c b/mm/vmscan.c
-index 405045f..94c74a1 100644
+index d611bc9..b4fa1c9 100644
 --- a/mm/vmscan.c
 +++ b/mm/vmscan.c
 @@ -50,6 +50,11 @@
@@ -2334,7 +2321,7 @@ index 405045f..94c74a1 100644
  
  #include <asm/tlbflush.h>
  #include <asm/div64.h>
-@@ -103,6 +108,13 @@ struct scan_control {
+@@ -111,6 +116,13 @@ struct scan_control {
  	/* One of the zones is ready for compaction */
  	unsigned int compaction_ready:1;
  
@@ -2348,7 +2335,7 @@ index 405045f..94c74a1 100644
  	/* Allocation order */
  	s8 order;
  
-@@ -1176,6 +1188,11 @@ static unsigned long shrink_page_list(struct list_head *page_list,
+@@ -1184,6 +1196,11 @@ static unsigned long shrink_page_list(struct list_head *page_list,
  		if (!sc->may_unmap && page_mapped(page))
  			goto keep_locked;
  
@@ -2360,7 +2347,7 @@ index 405045f..94c74a1 100644
  		/* Double the slab pressure for mapped and swapcache pages */
  		if ((page_mapped(page) || PageSwapCache(page)) &&
  		    !(PageAnon(page) && !PageSwapBacked(page)))
-@@ -1619,9 +1636,9 @@ unsigned long reclaim_pages_from_list(struct list_head *page_list,
+@@ -1627,9 +1644,9 @@ unsigned long reclaim_pages_from_list(struct list_head *page_list,
   *
   * returns 0 on success, -ve errno on failure.
   */
@@ -2372,7 +2359,7 @@ index 405045f..94c74a1 100644
  
  	/* Only take pages on the LRU. */
  	if (!PageLRU(page))
-@@ -1631,8 +1648,6 @@ int __isolate_lru_page(struct page *page, isolate_mode_t mode)
+@@ -1639,8 +1656,6 @@ int __isolate_lru_page(struct page *page, isolate_mode_t mode)
  	if (PageUnevictable(page) && !(mode & ISOLATE_UNEVICTABLE))
  		return ret;
  
@@ -2381,7 +2368,7 @@ index 405045f..94c74a1 100644
  	/*
  	 * To minimise LRU disruption, the caller can indicate that it only
  	 * wants to isolate pages it will be able to operate on without
-@@ -1673,20 +1688,9 @@ int __isolate_lru_page(struct page *page, isolate_mode_t mode)
+@@ -1681,20 +1696,9 @@ int __isolate_lru_page(struct page *page, isolate_mode_t mode)
  	if ((mode & ISOLATE_UNMAPPED) && page_mapped(page))
  		return ret;
  
@@ -2403,7 +2390,7 @@ index 405045f..94c74a1 100644
  /*
   * Update LRU sizes after isolating pages. The LRU size updates must
   * be complete before mem_cgroup_update_lru_size due to a santity check.
-@@ -1700,10 +1704,7 @@ static __always_inline void update_lru_sizes(struct lruvec *lruvec,
+@@ -1708,10 +1712,7 @@ static __always_inline void update_lru_sizes(struct lruvec *lruvec,
  		if (!nr_zone_taken[zid])
  			continue;
  
@@ -2415,7 +2402,7 @@ index 405045f..94c74a1 100644
  	}
  
  }
-@@ -1750,8 +1751,6 @@ static unsigned long isolate_lru_pages(unsigned long nr_to_scan,
+@@ -1758,8 +1759,6 @@ static unsigned long isolate_lru_pages(unsigned long nr_to_scan,
  		page = lru_to_page(src);
  		prefetchw_prev_lru_page(page, src, flags);
  
@@ -2424,7 +2411,7 @@ index 405045f..94c74a1 100644
  		if (page_zonenum(page) > sc->reclaim_idx) {
  			list_move(&page->lru, &pages_skipped);
  			nr_skipped[page_zonenum(page)]++;
-@@ -1765,21 +1764,34 @@ static unsigned long isolate_lru_pages(unsigned long nr_to_scan,
+@@ -1773,21 +1772,34 @@ static unsigned long isolate_lru_pages(unsigned long nr_to_scan,
  		 * pages, triggering a premature OOM.
  		 */
  		scan++;
@@ -2466,7 +2453,7 @@ index 405045f..94c74a1 100644
  		}
  	}
  
-@@ -1842,21 +1854,19 @@ int isolate_lru_page(struct page *page)
+@@ -1850,21 +1862,19 @@ int isolate_lru_page(struct page *page)
  	VM_BUG_ON_PAGE(!page_count(page), page);
  	WARN_RATELIMIT(PageTail(page), "trying to isolate tail page");
  
@@ -2495,7 +2482,7 @@ index 405045f..94c74a1 100644
  	return ret;
  }
  
-@@ -1909,7 +1919,6 @@ putback_inactive_pages(struct lruvec *lruvec, struct list_head *page_list)
+@@ -1917,7 +1927,6 @@ putback_inactive_pages(struct lruvec *lruvec, struct list_head *page_list)
  	 */
  	while (!list_empty(page_list)) {
  		struct page *page = lru_to_page(page_list);
@@ -2503,7 +2490,7 @@ index 405045f..94c74a1 100644
  
  		VM_BUG_ON_PAGE(PageLRU(page), page);
  		list_del(&page->lru);
-@@ -1923,18 +1932,16 @@ putback_inactive_pages(struct lruvec *lruvec, struct list_head *page_list)
+@@ -1931,18 +1940,16 @@ putback_inactive_pages(struct lruvec *lruvec, struct list_head *page_list)
  		lruvec = mem_cgroup_page_lruvec(page, pgdat);
  
  		SetPageLRU(page);
@@ -2527,7 +2514,7 @@ index 405045f..94c74a1 100644
  
  			if (unlikely(PageCompound(page))) {
  				spin_unlock_irq(&pgdat->lru_lock);
-@@ -2107,7 +2114,6 @@ static unsigned move_active_pages_to_lru(struct lruvec *lruvec,
+@@ -2115,7 +2122,6 @@ static unsigned move_active_pages_to_lru(struct lruvec *lruvec,
  {
  	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
  	struct page *page;
@@ -2535,7 +2522,7 @@ index 405045f..94c74a1 100644
  	int nr_moved = 0;
  
  	while (!list_empty(list)) {
-@@ -2115,16 +2121,13 @@ static unsigned move_active_pages_to_lru(struct lruvec *lruvec,
+@@ -2123,16 +2129,13 @@ static unsigned move_active_pages_to_lru(struct lruvec *lruvec,
  		lruvec = mem_cgroup_page_lruvec(page, pgdat);
  
  		VM_BUG_ON_PAGE(PageLRU(page), page);
@@ -2556,7 +2543,7 @@ index 405045f..94c74a1 100644
  
  			if (unlikely(PageCompound(page))) {
  				spin_unlock_irq(&pgdat->lru_lock);
-@@ -2134,7 +2137,7 @@ static unsigned move_active_pages_to_lru(struct lruvec *lruvec,
+@@ -2142,7 +2145,7 @@ static unsigned move_active_pages_to_lru(struct lruvec *lruvec,
  			} else
  				list_add(&page->lru, pages_to_free);
  		} else {
@@ -2565,7 +2552,7 @@ index 405045f..94c74a1 100644
  		}
  	}
  
-@@ -2356,7 +2359,7 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
+@@ -2364,7 +2367,7 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
  {
  	int swappiness = mem_cgroup_swappiness(memcg);
  	struct zone_reclaim_stat *reclaim_stat = &lruvec->reclaim_stat;
@@ -2574,7 +2561,7 @@ index 405045f..94c74a1 100644
  	u64 denominator = 0;	/* gcc */
  	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
  	unsigned long anon_prio, file_prio;
-@@ -2468,8 +2471,6 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
+@@ -2482,8 +2485,6 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
  	 * Because workloads change over time (and to avoid overflow)
  	 * we keep these statistics as a floating average, which ends
  	 * up weighing recent references more than old ones.
@@ -2583,7 +2570,7 @@ index 405045f..94c74a1 100644
  	 */
  
  	anon  = lruvec_lru_size(lruvec, LRU_ACTIVE_ANON, MAX_NR_ZONES) +
-@@ -2554,222 +2555,2867 @@ out:
+@@ -2573,222 +2574,2868 @@ out:
  	}
  }
  
@@ -2661,7 +2648,7 @@ index 405045f..94c74a1 100644
 +{
 +	unsigned long flags = READ_ONCE(page->flags);
  
--		cond_resched_tasks_rcu_qs();
+-		cond_resched();
 +	return ((flags & LRU_GEN_MASK) >> LRU_GEN_PGOFF) - 1;
 +}
  
@@ -5407,6 +5394,7 @@ index 405045f..94c74a1 100644
 +}
 +
 +#endif /* CONFIG_LRU_GEN */
++
 +/*
 + * This is a basic per-node page freer.  Used by both kswapd and direct reclaim.
 + */
@@ -5463,7 +5451,7 @@ index 405045f..94c74a1 100644
 +			}
 +		}
 +
-+		cond_resched_tasks_rcu_qs();
++		cond_resched();
 +
 +		if (nr_reclaimed < nr_to_reclaim || scan_adjusted)
 +			continue;
@@ -5631,7 +5619,7 @@ index 405045f..94c74a1 100644
  		struct mem_cgroup *root = sc->target_mem_cgroup;
  		struct mem_cgroup_reclaim_cookie reclaim = {
  			.pgdat = pgdat,
-@@ -3079,6 +5725,9 @@ static void snapshot_refaults(struct mem_cgroup *root_memcg, pg_data_t *pgdat)
+@@ -3098,6 +5745,9 @@ static void snapshot_refaults(struct mem_cgroup *root_memcg, pg_data_t *pgdat)
  {
  	struct mem_cgroup *memcg;
  
@@ -5641,7 +5629,7 @@ index 405045f..94c74a1 100644
  	memcg = mem_cgroup_iter(root_memcg, NULL, NULL);
  	do {
  		unsigned long refaults;
-@@ -3444,6 +6093,11 @@ static void age_active_anon(struct pglist_data *pgdat,
+@@ -3463,6 +6113,11 @@ static void age_active_anon(struct pglist_data *pgdat,
  {
  	struct mem_cgroup *memcg;
  
@@ -5653,7 +5641,7 @@ index 405045f..94c74a1 100644
  	if (!total_swap_pages)
  		return;
  
-@@ -4079,7 +6733,7 @@ void wakeup_kswapd(struct zone *zone, gfp_t gfp_flags, int order,
+@@ -4098,7 +6753,7 @@ void wakeup_kswapd(struct zone *zone, gfp_t gfp_flags, int order,
   */
  unsigned long shrink_all_memory(unsigned long nr_to_reclaim)
  {
@@ -5662,7 +5650,7 @@ index 405045f..94c74a1 100644
  	struct scan_control sc = {
  		.nr_to_reclaim = nr_to_reclaim,
  		.gfp_mask = GFP_HIGHUSER_MOVABLE,
-@@ -4341,7 +6995,7 @@ static int __node_reclaim(struct pglist_data *pgdat, gfp_t gfp_mask, unsigned in
+@@ -4398,7 +7053,7 @@ static int __node_reclaim(struct pglist_data *pgdat, gfp_t gfp_mask, unsigned in
  	/* Minimum pages needed in order to stay on node */
  	const unsigned long nr_pages = 1 << order;
  	struct task_struct *p = current;
@@ -5671,7 +5659,7 @@ index 405045f..94c74a1 100644
  	unsigned int noreclaim_flag;
  	struct scan_control sc = {
  		.nr_to_reclaim = max(nr_pages, SWAP_CLUSTER_MAX),
-@@ -4475,6 +7129,11 @@ void check_move_unevictable_pages(struct page **pages, int nr_pages)
+@@ -4532,6 +7187,11 @@ void check_move_unevictable_pages(struct page **pages, int nr_pages)
  		struct pglist_data *pagepgdat = page_pgdat(page);
  
  		pgscanned++;
@@ -5683,7 +5671,7 @@ index 405045f..94c74a1 100644
  		if (pagepgdat != pgdat) {
  			if (pgdat)
  				spin_unlock_irq(&pgdat->lru_lock);
-@@ -4483,24 +7142,21 @@ void check_move_unevictable_pages(struct page **pages, int nr_pages)
+@@ -4540,24 +7200,21 @@ void check_move_unevictable_pages(struct page **pages, int nr_pages)
  		}
  		lruvec = mem_cgroup_page_lruvec(page, pgdat);
  
@@ -5715,7 +5703,7 @@ index 405045f..94c74a1 100644
  }
  #endif /* CONFIG_SHMEM */
 diff --git a/mm/workingset.c b/mm/workingset.c
-index 43ec57b..d76b2c6 100644
+index 138a2d5..0d6896d 100644
 --- a/mm/workingset.c
 +++ b/mm/workingset.c
 @@ -6,6 +6,7 @@

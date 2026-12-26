@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     env:
-      APT_REV: 13d2e23db816a3276c68e0fd85b8b74fbedef538
+      APT_REV: fdecc14161854f940e3448419bcd3f4f7e5825b5
       KSU_REV: f5d8648f6aabc94cab7e0c30efcdbb71ea6beafa
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +30,7 @@ jobs:
         run: |
           mkdir kernel clang
           curl -fsSL --retry 4 "https://codeload.github.com/AstideLabs/android_kernel_xiaomi_sm8250/tar.gz/$APT_REV" -o kernel.tar.gz
-          echo "06a7421b508e4a5b000f4f542390aa0c8744afb8846cd9fa5c9bdbde0e750cc5  kernel.tar.gz" | sha256sum -c -
+          echo "3e2885c4afa4d2463a5b3b0106fd79421b953d85c7f2733a0be24852e12c5091  kernel.tar.gz" | sha256sum -c -
           tar -xzf kernel.tar.gz -C kernel --strip-components=1
           curl -fsSL --retry 4 https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz -o clang.tar.gz
           tar -xzf clang.tar.gz -C clang
