@@ -36,14 +36,25 @@ scripts/config --file out/.config --set-str STATIC_USERMODEHELPER_PATH /system/b
 scripts/config --file out/.config -d CFI_CLANG -d LTO_CLANG -e LTO_NONE \
     -d SHADOW_CALL_STACK -e MODULES -e MODVERSIONS -e KALLSYMS -e KALLSYMS_ALL \
     -e KPROBES -e KSU -d KSU_DEBUG -e SWAP -e ZRAM -e MEMCG -e LRU_GEN -e LRU_GEN_ENABLED -e IKCONFIG -e IKCONFIG_PROC
+if [[ "$MEMCOMP" == true ]]; then
+    git apply "$root/elish/memcomp.patch"
+    scripts/config --file out/.config -d ZSWAP -e MEMCOMP
+fi
 build olddefconfig
 for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS ZRAM LRU_GEN LRU_GEN_ENABLED; do
     grep -x "CONFIG_$opt=y" out/.config || { echo "Missing $opt"; exit 1; }
 done
+if [[ "$MEMCOMP" == true ]]; then
+    grep -x CONFIG_MEMCOMP=y out/.config
+    build mm/memcomp.o mm/page_io.o
+fi
 build security/selinux/
 build -k drivers/kernelsu/ fs/namespace.o mm/{vmscan,swap,memcontrol,workingset,pagewalk,memory,compaction,mlock,swapfile,rmap,shmem,page_alloc}.o kernel/{fork,exit,sched/core}.o fs/{exec,fuse/dev}.o
 build Image dtbo.img modules
 test -s out/Module.symvers
+if [[ "$MEMCOMP" == true ]]; then
+    grep -w memcomp_init out/System.map
+fi
 grep -w kernelsu_init out/System.map
 grep -w lru_gen_add_mm out/System.map
 mkdir "$root/artifacts"

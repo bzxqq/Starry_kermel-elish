@@ -1,6 +1,11 @@
 name: Starry APTKernel A17 elish
 on:
   workflow_dispatch:
+    inputs:
+      memcomp:
+        description: "Enable experimental Linux 4.19 MemComp (requires active swap)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -16,6 +21,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     env:
+      MEMCOMP: ${{ inputs.memcomp && 'true' || 'false' }}
       APT_REV: fdecc14161854f940e3448419bcd3f4f7e5825b5
       KSU_REV: f5d8648f6aabc94cab7e0c30efcdbb71ea6beafa
     steps:
@@ -49,7 +55,7 @@ jobs:
           include-hidden-files: true
       - uses: actions/upload-artifact@v4
         with:
-          name: elish-A17-${{ github.run_number }}
+          name: elish-A17-${{ github.run_number }}-${{ inputs.memcomp && 'memcomp' || 'base' }}
           path: artifacts/
           if-no-files-found: error
 
