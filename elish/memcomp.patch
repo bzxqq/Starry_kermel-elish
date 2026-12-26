@@ -1,16 +1,15 @@
 diff --git a/mm/Kconfig b/mm/Kconfig
-index 4a80d89..de42afa 100644
+index 4a80d89..ff6ab24 100644
 --- a/mm/Kconfig
 +++ b/mm/Kconfig
-@@ -874,3 +874,15 @@ config MEMFD_ASHMEM_SHIM
+@@ -874,3 +874,14 @@ config MEMFD_ASHMEM_SHIM
  	  now memfds passed to them.
  
  	  Unless you are running Android, say N.
 +
 +config MEMCOMP
 +	bool "MemComp for Linux 4.19 using frontswap slots"
-+	depends on ARM64 && SWAP && !ZSWAP && SYSFS && MMU
-+	select FRONTSWAP
++	depends on ARM64 && FRONTSWAP && !ZSWAP && SYSFS && MMU
 +	select ZSMALLOC
 +	select LZ4_COMPRESS
 +	select LZ4_DECOMPRESS

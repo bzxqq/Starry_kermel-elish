@@ -38,7 +38,7 @@ scripts/config --file out/.config -d CFI_CLANG -d LTO_CLANG -e LTO_NONE \
     -e KPROBES -e KSU -d KSU_DEBUG -e SWAP -e ZRAM -e MEMCG -e LRU_GEN -e LRU_GEN_ENABLED -e IKCONFIG -e IKCONFIG_PROC
 if [[ "$MEMCOMP" == true ]]; then
     git apply "$root/elish/memcomp.patch"
-    scripts/config --file out/.config -d ZSWAP -e MEMCOMP
+    scripts/config --file out/.config -e FRONTSWAP -d ZSWAP -e MEMCOMP
 fi
 build olddefconfig
 for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS ZRAM LRU_GEN LRU_GEN_ENABLED; do
