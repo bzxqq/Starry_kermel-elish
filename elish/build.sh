@@ -4,6 +4,12 @@ root=$PWD
 cd kernel
 git init -q
 git apply "$root/elish/mglru.patch"
+git clone --depth=1 --branch v3.3.2-elish-4.19.325 https://github.com/justistab3-bot/elish-ksu-v331-lkm.git "$root/ksu"
+test "$(git -C "$root/ksu" rev-parse HEAD)" = "$KSU_REV"
+git apply "$root/elish/path-umount.patch"
+cp -a "$root/ksu/ksu_kernel" drivers/kernelsu
+printf '\nsource "drivers/kernelsu/Kconfig"\n' >> drivers/Kconfig
+printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
 export ARCH=arm64
 args=(O=out CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy
       OBJDUMP=llvm-objdump STRIP=llvm-strip READELF=llvm-readelf
@@ -29,30 +35,21 @@ scripts/config --file out/.config --set-str STATIC_USERMODEHELPER_PATH /system/b
     -e RTMM -d REKERNEL -d REKERNEL_NETWORK
 scripts/config --file out/.config -d CFI_CLANG -d LTO_CLANG -e LTO_NONE \
     -d SHADOW_CALL_STACK -e MODULES -e MODVERSIONS -e KALLSYMS -e KALLSYMS_ALL \
-    -e SWAP -e ZRAM -e MEMCG -e LRU_GEN -e LRU_GEN_ENABLED -e IKCONFIG -e IKCONFIG_PROC
+    -e KPROBES -e KSU -d KSU_DEBUG -e SWAP -e ZRAM -e MEMCG -e LRU_GEN -e LRU_GEN_ENABLED -e IKCONFIG -e IKCONFIG_PROC
 build olddefconfig
-for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET MODULES MODVERSIONS ZRAM LRU_GEN LRU_GEN_ENABLED; do
+for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS ZRAM LRU_GEN LRU_GEN_ENABLED; do
     grep -x "CONFIG_$opt=y" out/.config || { echo "Missing $opt"; exit 1; }
 done
-build -k mm/{vmscan,swap,memcontrol,workingset,pagewalk,memory,compaction,mlock,swapfile,rmap,shmem,page_alloc}.o kernel/{fork,exit,sched/core}.o fs/{exec,fuse/dev}.o
+build -k drivers/kernelsu/ fs/namespace.o mm/{vmscan,swap,memcontrol,workingset,pagewalk,memory,compaction,mlock,swapfile,rmap,shmem,page_alloc}.o kernel/{fork,exit,sched/core}.o fs/{exec,fuse/dev}.o
 build Image dtbo.img modules
 test -s out/Module.symvers
-git clone --depth=1 --branch v3.3.2-elish-4.19.325 https://github.com/justistab3-bot/elish-ksu-v331-lkm.git "$root/ksu"
-test "$(git -C "$root/ksu" rev-parse HEAD)" = "$KSU_REV"
-build M="$root/ksu/ksu_kernel" modules
-module="$root/ksu/ksu_kernel/kernelsu.ko"
-test "$(modinfo -F vermagic "$module" | cut -d' ' -f1)" = "$(cat out/include/config/kernel.release)"
+grep -w kernelsu_init out/System.map
+grep -w lru_gen_add_mm out/System.map
 mkdir "$root/artifacts"
-cp "$module" out/arch/arm64/boot/{Image,dtbo.img} out/Module.symvers "$root/artifacts/"
+cp out/arch/arm64/boot/{Image,dtbo.img} out/Module.symvers "$root/artifacts/"
 cp out/.config "$root/artifacts/kernel.config"
 cd out/arch/arm64/boot/dts/vendor/qcom
 cat kona.dtb kona-v2.dtb kona-v2.1.dtb > "$root/artifacts/dtb"
-cd "$root/ksu/ksuinit_419"
-rustup target add aarch64-unknown-linux-musl
-export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc
-export RUSTFLAGS="-C target-feature=+crt-static -C link-self-contained=yes"
-cargo build --release --target aarch64-unknown-linux-musl --bin ksuinit
-cp target/aarch64-unknown-linux-musl/release/ksuinit "$root/artifacts/"
 cd "$root/artifacts"
 printf 'APTKernel %s\nKernelSU %s\nStarry %s\n' "$APT_REV" "$KSU_REV" "$GITHUB_SHA" > sources.txt
 sha256sum * > SHA256SUMS
