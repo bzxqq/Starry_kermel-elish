@@ -23,7 +23,7 @@ build olddefconfig
 for opt in MACH_XIAOMI_ELISH MODULES MODVERSIONS ZRAM LRU_GEN LRU_GEN_ENABLED; do
     grep -x "CONFIG_$opt=y" out/.config || { echo "Missing $opt"; exit 1; }
 done
-build -k mm/vmscan.o mm/swap.o mm/memcontrol.o mm/workingset.o mm/pagewalk.o
+build -k mm/{vmscan,swap,memcontrol,workingset,pagewalk,memory,compaction,mlock,swapfile,rmap,shmem,page_alloc}.o kernel/{fork,exit,sched/core}.o fs/{exec,fuse/dev}.o
 build Image dtbo.img modules
 test -s out/Module.symvers
 git clone --depth=1 --branch v3.3.2-elish-4.19.325 https://github.com/justistab3-bot/elish-ksu-v331-lkm.git "$root/ksu"

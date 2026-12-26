@@ -1569,14 +1569,18 @@ index 0376ebb..331baad 100644
  
  		mem_cgroup_uncharge(page);
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 50e5b37..b3d6658 100644
+index 50e5b37..c8e4bd0 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
-@@ -3636,6 +3636,7 @@ context_switch(struct rq *rq, struct task_struct *prev,
+@@ -3634,8 +3634,10 @@ context_switch(struct rq *rq, struct task_struct *prev,
+ 		next->active_mm = oldmm;
+ 		mmgrab(oldmm);
  		enter_lazy_tlb(oldmm, next);
- 	} else
+-	} else
++	} else {
  		switch_mm_irqs_off(oldmm, mm, next);
 +		lru_gen_use_mm(mm);
++	}
  
  	if (!prev->mm) {
  		prev->active_mm = NULL;
@@ -1843,7 +1847,7 @@ index 1c6598f..21630eb 100644
  	.post_attach = mem_cgroup_move_task,
  	.bind = mem_cgroup_bind,
 diff --git a/mm/memory.c b/mm/memory.c
-index be59eee..4bf4a80 100644
+index be59eee..9d31739 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
 @@ -40,6 +40,7 @@
@@ -1854,7 +1858,7 @@ index be59eee..4bf4a80 100644
  #include <linux/sched/mm.h>
  #include <linux/sched/coredump.h>
  #include <linux/sched/numa_balancing.h>
-@@ -2844,6 +2845,47 @@ void unmap_mapping_range(struct address_space *mapping,
+@@ -2844,6 +2845,29 @@ void unmap_mapping_range(struct address_space *mapping,
  }
  EXPORT_SYMBOL(unmap_mapping_range);
  
@@ -1870,21 +1874,6 @@ index be59eee..4bf4a80 100644
 +	current->in_lru_fault = false;
 +}
 +
-+static void lru_gen_swap_refault(struct page *page, swp_entry_t entry)
-+{
-+	void *item;
-+	struct address_space *mapping = swap_address_space(entry);
-+	pgoff_t index = swp_offset(entry);
-+
-+	if (!lru_gen_enabled())
-+		return;
-+
-+	rcu_read_lock();
-+	item = xa_load(&mapping->i_pages, index);
-+	rcu_read_unlock();
-+	if (xa_is_value(item))
-+		lru_gen_refault(page, item);
-+}
 +#else
 +static void lru_gen_enter_fault(struct vm_area_struct *vma)
 +{
@@ -1894,23 +1883,12 @@ index be59eee..4bf4a80 100644
 +{
 +}
 +
-+static void lru_gen_swap_refault(struct page *page, swp_entry_t entry)
-+{
-+}
 +#endif /* CONFIG_LRU_GEN */
 +
  /*
   * We enter with non-exclusive mmap_sem (to exclude vma changes,
   * but allow concurrent faults), and pte mapped but not yet locked.
-@@ -2916,6 +2958,7 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
- 				__SetPageLocked(page);
- 				__SetPageSwapBacked(page);
- 				set_page_private(page, entry.val);
-+				lru_gen_swap_refault(page, entry);
- 				lru_cache_add_anon(page);
- 				swap_readpage(page, true);
- 			}
-@@ -3030,7 +3073,8 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
+@@ -3030,7 +3054,8 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
  	} else {
  		do_page_add_anon_rmap(page, vma, vmf->address, exclusive);
  		mem_cgroup_commit_charge(page, memcg, true, false);
@@ -1920,7 +1898,7 @@ index be59eee..4bf4a80 100644
  	}
  
  	swap_free(entry);
-@@ -4192,11 +4236,15 @@ vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address,
+@@ -4192,11 +4217,15 @@ vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address,
  	if (flags & FAULT_FLAG_USER)
  		mem_cgroup_enter_user_fault();
  
@@ -2341,7 +2319,7 @@ index 17a98ef..37cdb05 100644
  		mmap_read_lock(mm);
  		lock_page(page);
 diff --git a/mm/vmscan.c b/mm/vmscan.c
-index 405045f..00c62c5 100644
+index 405045f..94c74a1 100644
 --- a/mm/vmscan.c
 +++ b/mm/vmscan.c
 @@ -50,6 +50,11 @@
@@ -3845,13 +3823,13 @@ index 405045f..00c62c5 100644
 +			break;
 +
 +		/* the caller might be holding the lock for write */
-+		if (down_read_trylock(&mm->mmap_sem)) {
++		if (mmap_read_trylock(mm)) {
 +			unsigned long start = walk->next_addr;
 +			unsigned long end = mm->highest_vm_end;
 +
 +			err = walk_page_range(start, end, &args);
 +
-+			up_read(&mm->mmap_sem);
++			mmap_read_unlock(mm);
 +
 +			if (walk->batched) {
 +				spin_lock_irq(&pgdat->lru_lock);
