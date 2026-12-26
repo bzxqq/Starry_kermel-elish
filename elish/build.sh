@@ -40,6 +40,7 @@ build olddefconfig
 for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS ZRAM LRU_GEN LRU_GEN_ENABLED; do
     grep -x "CONFIG_$opt=y" out/.config || { echo "Missing $opt"; exit 1; }
 done
+build security/selinux/
 build -k drivers/kernelsu/ fs/namespace.o mm/{vmscan,swap,memcontrol,workingset,pagewalk,memory,compaction,mlock,swapfile,rmap,shmem,page_alloc}.o kernel/{fork,exit,sched/core}.o fs/{exec,fuse/dev}.o
 build Image dtbo.img modules
 test -s out/Module.symvers
