@@ -900,3 +900,14 @@ config MEMFD_ASHMEM_SHIM
 	  now memfds passed to them.
 
 	  Unless you are running Android, say N.
+
+config MEMCOMP
+	bool "MemComp for Linux 4.19 using frontswap slots"
+	depends on ARM64 && FRONTSWAP && !ZSWAP && SYSFS && MMU
+	select ZSMALLOC
+	select LZ4_COMPRESS
+	select LZ4_DECOMPRESS
+	help
+	  Compress eligible swap pages directly into a zsmalloc pool before
+	  block I/O. Requires an active swap area. Falls back to normal swap
+	  writes on allocation failure, poor compression or pool saturation.

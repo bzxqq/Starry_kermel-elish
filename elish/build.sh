@@ -18,9 +18,18 @@ for panel in arch/arm64/boot/dts/vendor/qcom/dsi-panel-k81-{35-02-0b,42-02-0a}-v
 done
 
 build elish_defconfig
+if [[ "${MEMCOMP:-false}" == true ]]; then
+    scripts/config --file out/.config -e FRONTSWAP -d ZSWAP -e MEMCOMP
+fi
+build olddefconfig
+
 for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS ZRAM LRU_GEN LRU_GEN_ENABLED; do
     grep -x "CONFIG_$opt=y" out/.config || { echo "Missing CONFIG_$opt"; exit 1; }
 done
+if [[ "${MEMCOMP:-false}" == true ]]; then
+    grep -x CONFIG_FRONTSWAP=y out/.config
+    grep -x CONFIG_MEMCOMP=y out/.config
+fi
 
 # KernelSU uses the generated SELinux headers when its objects are built.
 build security/selinux/
@@ -28,6 +37,9 @@ build Image dtbo.img modules
 test -s out/Module.symvers
 grep -w kernelsu_init out/System.map
 grep -w lru_gen_add_mm out/System.map
+if [[ "${MEMCOMP:-false}" == true ]]; then
+    grep -w memcomp_init out/System.map
+fi
 
 artifacts="$root/artifacts"
 mkdir -p "$artifacts"
