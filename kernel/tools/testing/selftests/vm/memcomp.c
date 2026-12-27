@@ -46,7 +46,16 @@
 #include <unistd.h>
 
 #include "../kselftest.h"
-#include "vm_util.h"
+
+#ifndef MADV_PAGEOUT
+#define MADV_PAGEOUT 21
+#endif
+
+#define PM_SWAP (1ULL << 62)
+#define PM_PRESENT (1ULL << 63)
+
+#define ksft_test_result(condition, ...) \
+	((condition) ? ksft_test_result_pass : ksft_test_result_fail)(__VA_ARGS__)
 
 /* Older libc headers lack the discard-policy flags from include/linux/swap.h. */
 #ifndef SWAP_FLAG_DISCARD_ONCE
@@ -61,10 +70,10 @@
 #define PAGEOUT_TRIES 50
 #define PM_FRAME_MASK ((1ULL << 55) - 1)
 #define PM_TYPE_MASK 31
-/* include/linux/swap.h: 32 - SWP_MEMCOMP_NUM - SWP_PTE_MARKER_NUM. */
-#define PM_MEMCOMP_TYPE 30
-/* 32 types minus all possible marker, memcomp, device, migration and poison. */
-#define PM_ALWAYS_REAL_TYPES (32 - 1 - 1 - 4 - 3 - 1)
+/* The 4.19 swap type layout reserves the final type for MemComp. */
+#define PM_MEMCOMP_TYPE 31
+/* 32 types minus MemComp, device, migration and hardware poison entries. */
+#define PM_ALWAYS_REAL_TYPES (32 - 1 - 2 - 2 - 1)
 
 struct mapping {
 	unsigned char *addr;
@@ -783,7 +792,6 @@ int main(int argc, char **argv)
 		if ((entry & PM_PRESENT) && (entry & PM_FRAME_MASK))
 			map->show_type = true;
 	}
-	ksft_set_plan(opts.rewrite_only ? 3 : 8);
 	if (opts.rewrite_only) {
 		test_dirty_swapcache_rewrite(map);
 		goto out;
@@ -827,5 +835,5 @@ out:
 		ksft_print_cnts();
 		return KSFT_SKIP;
 	}
-	ksft_finished();
+	return ksft_exit_pass();
 }
