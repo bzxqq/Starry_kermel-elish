@@ -1497,6 +1497,18 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 			}
 		}
 
+#ifdef CONFIG_MEMCOMP
+		if (!mapping && !PageAnon(page) && PageSwapBacked(page) &&
+		    !PagePrivate(page) && !PageSwapCache(page) &&
+		    is_memcomp_entry((swp_entry_t){ .val = page_private(page) })) {
+			/* The shmem xarray owns the token. */
+			set_page_private(page, 0);
+			if (!page_ref_freeze(page, 1))
+				goto keep_locked;
+			unlock_page(page);
+			goto free_it;
+		}
+#endif
 		if (PageAnon(page) && !PageSwapBacked(page)) {
 			/* follow __remove_mapping for reference */
 			if (!page_ref_freeze(page, 1))

@@ -346,7 +346,7 @@ static int madvise_free_pte_range(pmd_t *pmd, unsigned long addr,
 			swp_entry_t entry;
 
 			entry = pte_to_swp_entry(ptent);
-			if (non_swap_entry(entry))
+			if (non_swap_entry(entry) && !is_memcomp_entry(entry))
 				continue;
 			nr_swap--;
 			free_swap_and_cache(entry);

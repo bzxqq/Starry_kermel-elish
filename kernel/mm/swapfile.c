@@ -43,6 +43,7 @@
 #include <linux/pgtable.h>
 #include <asm/tlbflush.h>
 #include <linux/swapops.h>
+#include <linux/memcomp.h>
 #include <linux/swap_cgroup.h>
 
 static bool swap_count_continued(struct swap_info_struct *, pgoff_t,
@@ -662,6 +663,21 @@ static void add_to_avail_list(struct swap_info_struct *p)
 	spin_unlock(&swap_avail_lock);
 }
 
+#ifdef CONFIG_MEMCOMP
+int swap_memcomp_transport_alloc(struct swap_info_struct *si)
+{
+	si->memcomp_transport = kvcalloc(BITS_TO_LONGS((unsigned long)si->max),
+					 sizeof(unsigned long), GFP_KERNEL);
+	return si->memcomp_transport ? 0 : -ENOMEM;
+}
+
+void swap_memcomp_transport_free(struct swap_info_struct *si)
+{
+	kvfree(si->memcomp_transport);
+	si->memcomp_transport = NULL;
+}
+#endif
+
 static void swap_range_free(struct swap_info_struct *si, unsigned long offset,
 			    unsigned int nr_entries)
 {
@@ -684,6 +700,9 @@ static void swap_range_free(struct swap_info_struct *si, unsigned long offset,
 			si->bdev->bd_disk->fops->swap_slot_free_notify;
 	else
 		swap_slot_free_notify = NULL;
+#ifdef CONFIG_MEMCOMP
+	swap_memcomp_transport_clear(si, offset, nr_entries);
+#endif
 	while (offset <= end) {
 		frontswap_invalidate_page(si->type, offset);
 		if (swap_slot_free_notify)
@@ -1234,6 +1253,10 @@ void swap_free(swp_entry_t entry)
 {
 	struct swap_info_struct *p;
 
+	if (is_memcomp_entry(entry)) {
+		memcomp_invalidate(swp_offset(entry));
+		return;
+	}
 	p = _swap_info_get(entry);
 	if (p) {
 		if (!__swap_entry_free(p, entry, 1))
@@ -1651,6 +1674,10 @@ int free_swap_and_cache(swp_entry_t entry)
 	struct page *page = NULL;
 	unsigned char count;
 
+	if (is_memcomp_entry(entry)) {
+		memcomp_invalidate(swp_offset(entry));
+		return 1;
+	}
 	if (non_swap_entry(entry))
 		return 1;
 
@@ -2626,7 +2653,9 @@ SYSCALL_DEFINE1(swapoff, const char __user *, specialfile)
 	disable_swap_slots_cache_lock();
 
 	set_current_oom_origin();
-	err = try_to_unuse(p->type, false, 0); /* force unuse all pages */
+	err = memcomp_swapoff(p->type);
+	if (!err)
+		err = try_to_unuse(p->type, false, 0);
 	clear_current_oom_origin();
 
 	if (err) {
@@ -2681,6 +2710,10 @@ SYSCALL_DEFINE1(swapoff, const char __user *, specialfile)
 	vfree(swap_map);
 	kvfree(cluster_info);
 	kvfree(frontswap_map);
+#ifdef CONFIG_MEMCOMP
+	/* SWP_USED still prevents another swapon from reusing this area. */
+	swap_memcomp_transport_free(p);
+#endif
 	/* Destroy swap account information */
 	swap_cgroup_swapoff(p->type);
 	exit_swap_address_space(p->type);
@@ -3266,6 +3299,11 @@ SYSCALL_DEFINE2(swapon, const char __user *, specialfile, int, swap_flags)
 		error = nr_extents;
 		goto bad_swap_unlock_inode;
 	}
+#ifdef CONFIG_MEMCOMP
+	error = swap_memcomp_transport_alloc(p);
+	if (error)
+		goto bad_swap_unlock_inode;
+#endif
 	/* frontswap enabled? set up bit-per-page map for frontswap */
 	if (IS_ENABLED(CONFIG_FRONTSWAP))
 		frontswap_map = kvcalloc(BITS_TO_LONGS(maxpages),
@@ -3353,6 +3391,9 @@ bad_swap:
 	inode = NULL;
 	destroy_swap_extents(p);
 	swap_cgroup_swapoff(p->type);
+#ifdef CONFIG_MEMCOMP
+	swap_memcomp_transport_free(p);
+#endif
 	spin_lock(&swap_lock);
 	p->swap_file = NULL;
 	p->flags = 0;

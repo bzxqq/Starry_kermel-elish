@@ -51,6 +51,7 @@
 #include <linux/pagemap.h>
 #include <linux/swap.h>
 #include <linux/swapops.h>
+#include <linux/memcomp.h>
 #include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/ksm.h>
@@ -1588,12 +1589,20 @@ static bool try_to_unmap_one(struct page *page, struct vm_area_struct *vma,
 			 */
 		} else if (PageAnon(page)) {
 			swp_entry_t entry = { .val = page_private(subpage) };
+			swp_entry_t reservation = { .val = page_private(page) };
+			bool reserved = !PageSwapCache(page) &&
+				is_memcomp_entry(reservation);
 			pte_t swp_pte;
+
+			if (reserved)
+				entry = make_memcomp_entry(swp_offset(reservation) +
+							   (subpage - page));
 			/*
-			 * Store the swap location in the pte.
+			 * Install the reserved token or the real swap slot in the PTE.
 			 * See handle_pte_fault() ...
 			 */
-			if (unlikely(PageSwapBacked(page) != PageSwapCache(page))) {
+			if (unlikely(PageSwapBacked(page) != PageSwapCache(page)) &&
+			    !reserved) {
 				WARN_ON_ONCE(1);
 				ret = false;
 				/* We have to invalidate as we cleared the pte */
@@ -1647,13 +1656,16 @@ static bool try_to_unmap_one(struct page *page, struct vm_area_struct *vma,
 				break;
 			}
 
-			if (swap_duplicate(entry) < 0) {
+			if (reserved ? !memcomp_entry_get(swp_offset(entry)) :
+				       swap_duplicate(entry) < 0) {
 				set_pte_at(mm, address, pvmw.pte, pteval);
 				ret = false;
 				page_vma_mapped_walk_done(&pvmw);
 				break;
 			}
 			if (arch_unmap_one(mm, vma, address, pteval) < 0) {
+				if (reserved)
+					memcomp_invalidate(swp_offset(entry));
 				set_pte_at(mm, address, pvmw.pte, pteval);
 				ret = false;
 				page_vma_mapped_walk_done(&pvmw);

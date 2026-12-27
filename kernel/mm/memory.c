@@ -61,6 +61,7 @@
 #include <linux/memcontrol.h>
 #include <linux/mmu_notifier.h>
 #include <linux/swapops.h>
+#include <linux/memcomp.h>
 #include <linux/elf.h>
 #include <linux/gfp.h>
 #include <linux/migrate.h>
@@ -757,6 +758,11 @@ copy_one_pte(struct mm_struct *dst_mm, struct mm_struct *src_mm,
 				spin_unlock(&mmlist_lock);
 			}
 			rss[MM_SWAPENTS]++;
+		} else if (is_memcomp_entry(entry)) {
+			/* A source PTE keeps a reference while its lock is held. */
+			if (WARN_ON_ONCE(!memcomp_entry_get(swp_offset(entry))))
+				return entry.val;
+			rss[MM_SWAPENTS]++;
 		} else if (is_migration_entry(entry)) {
 			page = migration_entry_to_page(entry);
 
@@ -903,6 +909,8 @@ again:
 	cond_resched();
 
 	if (entry.val) {
+		if (is_memcomp_entry(entry))
+			return -EBUSY;
 		if (add_swap_count_continuation(entry, GFP_KERNEL) < 0)
 			return -ENOMEM;
 		progress = 0;
@@ -1172,8 +1180,8 @@ again:
 		}
 
 		entry = pte_to_swp_entry(ptent);
-		if (!non_swap_entry(entry)) {
-			/* Genuine swap entry, hence a private anon page */
+		if (!non_swap_entry(entry) || is_memcomp_entry(entry)) {
+			/* Both entry types represent private anonymous pages. */
 			if (!should_zap_cows(details))
 				continue;
 			rss[MM_SWAPENTS]--;
@@ -2898,7 +2906,9 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
 
 	entry = pte_to_swp_entry(vmf->orig_pte);
 	if (unlikely(non_swap_entry(entry))) {
-		if (is_migration_entry(entry)) {
+		if (is_memcomp_entry(entry)) {
+			ret = memcomp_load(vmf, NULL);
+		} else if (is_migration_entry(entry)) {
 			migration_entry_wait(vma->vm_mm, vmf->pmd,
 					     vmf->address);
 		} else if (is_device_private_entry(entry)) {

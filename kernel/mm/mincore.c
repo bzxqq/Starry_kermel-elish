@@ -15,6 +15,7 @@
 #include <linux/syscalls.h>
 #include <linux/swap.h>
 #include <linux/swapops.h>
+#include <linux/memcomp.h>
 #include <linux/shmem_fs.h>
 #include <linux/hugetlb.h>
 
@@ -42,6 +43,34 @@ static int mincore_hugetlb(pte_t *pte, unsigned long hmask, unsigned long addr,
 	return 0;
 }
 
+#ifdef CONFIG_MEMCOMP
+static int mincore_memcomp_page(struct address_space *mapping, pgoff_t index)
+{
+	struct memcomp_ref ref = { };
+	unsigned long token;
+	void *entry;
+	bool pinned, stable;
+	int present;
+
+	xa_lock_irq(&mapping->i_pages);
+	entry = xa_load(&mapping->i_pages, index);
+	if (!is_memcomp_shadow(entry)) {
+		xa_unlock_irq(&mapping->i_pages);
+		return -EAGAIN;
+	}
+	token = memcomp_shadow_token(entry);
+	pinned = !token || memcomp_entry_get_ref(token, &ref);
+	xa_unlock_irq(&mapping->i_pages);
+
+	present = pinned && memcomp_mincore(token);
+	xa_lock_irq(&mapping->i_pages);
+	stable = xa_load(&mapping->i_pages, index) == entry;
+	xa_unlock_irq(&mapping->i_pages);
+	memcomp_entry_put_ref(&ref);
+	return stable ? present : -EAGAIN;
+}
+#endif
+
 /*
  * Later we can get more picky about what "in core" means precisely.
  * For now, simply check to see if the page is in the page cache,
@@ -61,6 +90,9 @@ static unsigned char mincore_page(struct address_space *mapping, pgoff_t pgoff)
 	 */
 #ifdef CONFIG_SWAP
 	if (shmem_mapping(mapping)) {
+#ifdef CONFIG_MEMCOMP
+again:
+#endif
 		page = find_get_entry(mapping, pgoff);
 		/*
 		 * shmem/tmpfs may return swap: account for swapcache
@@ -68,6 +100,20 @@ static unsigned char mincore_page(struct address_space *mapping, pgoff_t pgoff)
 		 */
 		if (xa_is_value(page)) {
 			swp_entry_t swp = radix_to_swp_entry(page);
+
+#ifdef CONFIG_MEMCOMP
+			if (is_memcomp_entry(swp)) {
+				int result = mincore_memcomp_page(mapping, pgoff);
+
+				if (result == -EAGAIN) {
+					cond_resched();
+					goto again;
+				}
+				return result;
+			}
+#endif
+			if (non_swap_entry(swp))
+				return 0;
 			page = find_get_page(swap_address_space(swp),
 					     swp_offset(swp));
 		}
@@ -134,8 +180,42 @@ static int mincore_pte_range(pmd_t *pmd, unsigned long addr, unsigned long end,
 
 	ptep = pte_offset_map_lock(walk->mm, pmd, addr, &ptl);
 	for (; addr != end; ptep++, addr += PAGE_SIZE) {
-		pte_t pte = *ptep;
+		pte_t pte;
 
+#ifdef CONFIG_MEMCOMP
+again:
+#endif
+		pte = *ptep;
+#ifdef CONFIG_MEMCOMP
+		if ((is_swap_pte(pte) && is_memcomp_entry(pte_to_swp_entry(pte))) ||
+		    (pte_none(pte) && vma->vm_file &&
+		     shmem_mapping(vma->vm_file->f_mapping))) {
+			struct memcomp_ref ref = { };
+			bool compressed = !pte_none(pte);
+			unsigned long token = compressed ?
+				swp_offset(pte_to_swp_entry(pte)) : 0;
+			bool pinned = true, stable;
+			unsigned char present;
+
+			if (compressed && token)
+				pinned = memcomp_entry_get_ref(token, &ref);
+			pte_unmap_unlock(ptep, ptl);
+			if (compressed)
+				present = pinned && memcomp_mincore(token);
+			else
+				__mincore_unmapped_range(addr, addr + PAGE_SIZE,
+							 vma, &present);
+			ptep = pte_offset_map_lock(walk->mm, pmd, addr, &ptl);
+			stable = pte_same(*ptep, pte);
+			pte_unmap_unlock(ptep, ptl);
+			memcomp_entry_put_ref(&ref);
+			ptep = pte_offset_map_lock(walk->mm, pmd, addr, &ptl);
+			if (!stable)
+				goto again;
+			*vec++ = present;
+			continue;
+		}
+#endif
 		if (pte_none(pte))
 			__mincore_unmapped_range(addr, addr + PAGE_SIZE,
 						 vma, vec);

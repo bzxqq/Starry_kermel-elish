@@ -319,14 +319,7 @@ int swap_readpage(struct page *page, bool synchronous)
 	 */
 	psi_memstall_enter(&pflags);
 
-	ret = frontswap_load(page);
-	if (IS_ENABLED(CONFIG_MEMCOMP) && ret == -EIO) {
-		/* Do not substitute stale block contents for a damaged slot. */
-		SetPageError(page);
-		unlock_page(page);
-		goto out;
-	}
-	if (!ret) {
+	if (frontswap_load(page) == 0) {
 		SetPageUptodate(page);
 		unlock_page(page);
 		goto out;
