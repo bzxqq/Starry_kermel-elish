@@ -850,7 +850,7 @@ static void mc16_wl_transport_cleanup(void *data)
 
 	if (t->folio) {
 		folio_lock(t->folio);
-		memcomp_drop_swapcache_folio(t->folio, false);
+		memcomp_drop_swapcache_page(&t->folio->page, false);
 	}
 	if (t->swap.val)
 		memcomp_slot_put(t->swap);
@@ -997,7 +997,7 @@ static void memcomp_test_workingset_load_transport(struct kunit *test)
 	folio_lock(t->folio);
 	folio_wait_writeback(t->folio);
 	KUNIT_EXPECT_FALSE(test, folio_test_dirty(t->folio));
-	memcomp_drop_swapcache_folio(t->folio, false);
+	memcomp_drop_swapcache_page(&t->folio->page, false);
 	t->folio = NULL;
 	shadow = mc16_wl_shadow(f, true);
 	KUNIT_ASSERT_TRUE(test, xa_is_value((void *)shadow));
@@ -1046,7 +1046,7 @@ static void memcomp_test_workingset_load_transport(struct kunit *test)
 			cached = swap_cache_get_folio(released, NULL, 0);
 			if (cached) {
 				folio_lock(cached);
-				memcomp_drop_swapcache_folio(cached, false);
+				memcomp_drop_swapcache_page(&cached->page, false);
 			}
 			before_map = READ_ONCE(si->swap_map[offset]);
 			memcomp_slot_put(released);

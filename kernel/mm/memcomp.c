@@ -3643,16 +3643,16 @@ static swp_entry_t
 	memcomp_writeback_slot_pool[MEMCOMP_WRITEBACK_BATCH];
 static unsigned int memcomp_writeback_slots_free;
 
-static void memcomp_drop_swapcache_folio(struct folio *folio, bool dirty)
+static void memcomp_drop_swapcache_page(struct page *page, bool dirty)
 {
 	if (dirty)
-		folio_mark_dirty(folio);
-	if (folio_test_swapcache(folio)) {
-		folio_wait_writeback(folio);
-		delete_from_swap_cache(folio);
+		set_page_dirty(page);
+	if (PageSwapCache(page)) {
+		wait_on_page_writeback(page);
+		delete_from_swap_cache(page);
 	}
-	folio_unlock(folio);
-	folio_put(folio);
+	unlock_page(page);
+	put_page(page);
 }
 
 #ifdef CONFIG_MEMCOMP_KUNIT_TEST
@@ -3879,7 +3879,7 @@ static int memcomp_read_swapped_page(swp_entry_t swap, bool packed,
 				     unsigned int off, unsigned int length,
 				     void *dst, gfp_t gfp)
 {
-	struct folio *folio;
+	struct page *page;
 	bool allocated;
 	void *src;
 	int ret;
@@ -3887,24 +3887,16 @@ static int memcomp_read_swapped_page(swp_entry_t swap, bool packed,
 	if (!swap.val || !dst)
 		return -EIO;
 
-	/*
-	 * Through the swap cache, so concurrent faults on the same slot
-	 * share one device read instead of each issuing their own.  There
-	 * is no vma here - the fault path and swapoff both only have the
-	 * swap entry - so the folio follows the task's policy, as zswap's
-	 * writeback does; read_swap_cache_async() would hand a NULL vma to
-	 * get_vma_policy(), which dereferences it on NUMA.
-	 */
-	folio = __read_swap_cache_async(swap, gfp, get_task_policy(current),
-					NO_INTERLEAVE_INDEX, &allocated, false);
-	if (!folio)
+	/* The 4.19 allocator uses the task policy for a NULL VMA. */
+	page = __read_swap_cache_async(swap, gfp, NULL, 0, &allocated);
+	if (!page)
 		return -ENOMEM;
 	if (allocated)
-		swap_read_folio_memcomp(folio, NULL);
+		swap_readpage_memcomp(page);
 
-	folio_lock(folio);
-	if (!folio_test_uptodate(folio)) {
-		memcomp_drop_swapcache_folio(folio, false);
+	lock_page(page);
+	if (!PageUptodate(page)) {
+		memcomp_drop_swapcache_page(page, false);
 		memcomp_debug_inc(&memcomp_swapped_read_error);
 		return -EIO;
 	}
@@ -3912,9 +3904,9 @@ static int memcomp_read_swapped_page(swp_entry_t swap, bool packed,
 	if (!allocated)
 		memcomp_debug_inc(&memcomp_swapped_read_cached);
 
-	src = kmap_local_folio(folio, 0);
+	src = kmap_atomic(page);
 	ret = memcomp_decode_slot(src, packed, off, length, dst);
-	kunmap_local(src);
+	kunmap_atomic(src);
 	if (ret)
 		memcomp_debug_inc(&memcomp_swapped_read_error);
 
@@ -3930,11 +3922,11 @@ static int memcomp_read_swapped_page(swp_entry_t swap, bool packed,
 	 */
 	if (!ret && memcomp_slot_keep_cached(packed,
 					     memcomp_slot_count(swap))) {
-		folio_unlock(folio);
-		folio_put(folio);
+		unlock_page(page);
+		put_page(page);
 		return 0;
 	}
-	memcomp_drop_swapcache_folio(folio, false);
+	memcomp_drop_swapcache_page(page, false);
 	return ret;
 }
 

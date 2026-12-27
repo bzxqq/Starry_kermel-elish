@@ -260,7 +260,7 @@ static int mc16_writeback_write_slot(unsigned int first, unsigned int nr)
 		memset(dst + off, 0, PAGE_SIZE - off);
 	kunmap_local(dst);
 	if (ret) {
-		memcomp_drop_swapcache_folio(folio, false);
+		memcomp_drop_swapcache_page(&folio->page, false);
 		memcomp_slot_put(swap);
 		return ret;
 	}
@@ -362,7 +362,7 @@ static inline int mc16_writeback_batch_flush(unsigned long *freedp)
 		if (folio_test_dirty(folio)) {
 			unsigned int j;
 
-			memcomp_drop_swapcache_folio(folio, true);
+			memcomp_drop_swapcache_page(&folio->page, true);
 			memcomp_debug_inc(&memcomp_writeback_write_error);
 			for (j = s->first; j < s->first + s->nr; j++)
 				mc16_writeback_stage_abort(&mc16_writeback_members[j]);
@@ -370,7 +370,7 @@ static inline int mc16_writeback_batch_flush(unsigned long *freedp)
 			error = -EIO;
 		} else {
 			error = mc16_writeback_resolve(s, freedp);
-			memcomp_drop_swapcache_folio(folio, false);
+			memcomp_drop_swapcache_page(&folio->page, false);
 		}
 		if (error && !ret)
 			ret = error;
