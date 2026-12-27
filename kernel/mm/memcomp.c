@@ -30,7 +30,6 @@
 #include <linux/kobject.h>
 #include <linux/kref.h>
 #include <linux/kthread.h>
-#include <linux/local_lock.h>
 #include <linux/list.h>
 #include <linux/log2.h>
 #include <linux/memcomp.h>
@@ -558,13 +557,10 @@ static atomic64_t
 
 /* Per-CPU decompression contexts for the page-fault load hot path. */
 struct memcomp_decomp_ctx {
-	local_lock_t lock;
 	struct crypto_comp *tfm;
 };
 
-static DEFINE_PER_CPU(struct memcomp_decomp_ctx, memcomp_decomp_ctxs) = {
-	.lock = INIT_LOCAL_LOCK(lock),
-};
+static DEFINE_PER_CPU(struct memcomp_decomp_ctx, memcomp_decomp_ctxs);
 
 static bool memcomp_enabled;
 static char memcomp_compressor[MEMCOMP_COMPRESSOR_NAME_LEN] =
@@ -2475,12 +2471,11 @@ static int memcomp_decompress_payload(const void *src,
 		return 0;
 	}
 
-	local_lock(&memcomp_decomp_ctxs.lock);
-	decomp_ctx = this_cpu_ptr(&memcomp_decomp_ctxs);
+	decomp_ctx = get_cpu_ptr(&memcomp_decomp_ctxs);
 	decompressed_len = PAGE_SIZE;
 	ret = crypto_comp_decompress(decomp_ctx->tfm, src, compressed_len,
 				     dst, &decompressed_len);
-	local_unlock(&memcomp_decomp_ctxs.lock);
+	put_cpu_ptr(&memcomp_decomp_ctxs);
 
 	if (ret)
 		return ret;
