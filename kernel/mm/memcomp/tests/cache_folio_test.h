@@ -57,7 +57,7 @@ static int mc16_cf_arch(struct folio *folio)
 	struct mc16_cf_test *f = mc16_cf_actor;
 	struct mc16_cluster *cluster;
 	struct mc16_slot *segment, *slot;
-	unsigned long token = swp_offset(folio->swap);
+	unsigned long token = swp_offset(memcomp_folio_swap(folio));
 	unsigned int index = token & (MC16_CLUSTER_SLOTS - 1);
 	u16 flags;
 
@@ -65,7 +65,7 @@ static int mc16_cf_arch(struct folio *folio)
 		return -EINVAL;
 	f->arch_calls++;
 	f->arch_contract = folio == f->src && folio_test_locked(folio) &&
-		is_memcomp_entry(folio->swap) && token && token <= U32_MAX;
+		is_memcomp_entry(memcomp_folio_swap(folio)) && token && token <= U32_MAX;
 	/* Observe under the continuous initial ref; do not get a second ref. */
 	rcu_read_lock();
 	cluster = xa_load(&mc16_clusters, token >> MC16_CLUSTER_SHIFT);
@@ -321,7 +321,7 @@ static void mc16_cf_positive(struct kunit *test, enum mc16_cf_pattern pattern)
 	KUNIT_EXPECT_EQ(test, f->state,
 			(unsigned int)(pattern == MC16_CF_FILL ? MC16_SAMEFILL : MC16_STORED));
 	KUNIT_EXPECT_EQ(test, f->eligible, pattern == MC16_CF_FILL ? 0U : 1U);
-	KUNIT_EXPECT_EQ(test, f->src->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(src).val, 0UL);
 	KUNIT_EXPECT_EQ(test, folio_ref_count(f->src), 1);
 	KUNIT_EXPECT_EQ(test, atomic64_read(&memcomp_stored_bytes),
 			f->stored + PAGE_SIZE);
@@ -424,7 +424,7 @@ static void mc16_cf_arch_fail(struct kunit *test, bool samefill, bool seam)
 	memcomp_kunit_fail_clear();
 	KUNIT_EXPECT_FALSE(test, ok);
 	KUNIT_EXPECT_EQ(test, f->token, ULONG_MAX);
-	KUNIT_EXPECT_EQ(test, f->src->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(src).val, 0UL);
 	KUNIT_EXPECT_TRUE(test, f->arch_contract);
 	KUNIT_EXPECT_EQ(test, f->initial_refs, 1U);
 	KUNIT_EXPECT_EQ(test, f->arch_calls, 1U);
@@ -554,7 +554,7 @@ static void mc16_cf_prepare_fail(struct kunit *test, unsigned int charge)
 	KUNIT_EXPECT_FALSE(test, ok);
 	KUNIT_EXPECT_EQ(test, f->token, ULONG_MAX);
 	KUNIT_EXPECT_EQ(test, f->arch_calls, 0U);
-	KUNIT_EXPECT_EQ(test, f->src->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(src).val, 0UL);
 	KUNIT_EXPECT_TRUE(test, xa_empty(&mc16_clusters));
 	/* Payload preparation is real; deferred metadata refunds checked at exit. */
 }

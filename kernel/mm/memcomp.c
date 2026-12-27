@@ -19,9 +19,11 @@
 #include <crypto/algapi.h>
 #include <linux/atomic.h>
 #include <linux/bitmap.h>
+#include <linux/blkdev.h>
 #include <linux/cpumask.h>
 #include <linux/crypto.h>
 #include <linux/errno.h>
+#include <linux/freezer.h>
 #include <linux/gfp.h>
 #include <linux/hash.h>
 #include <linux/highmem.h>
@@ -63,6 +65,7 @@
 
 #include <asm/cacheflush.h>
 
+#include "memcomp/page.h"
 #include "memcomp/fault_alloc.h"
 #include "internal.h"
 
@@ -422,16 +425,6 @@ static struct shrinker *memcomp_meta_shrinker;
 
 #ifdef CONFIG_SWAP
 static struct delayed_work memcomp_writeback_drain_work;
-
-/*
- * The writepage plug handed to __swap_writepage().  On a swapfile
- * (SWP_FS_OPS) it coalesces the batch's writes into direct-I/O chains
- * instead of submitting one kiocb per page; on a block device the writes
- * are already separate bios and the plug is unused.  It lives as long as
- * the batch does and is unplugged by the flush - or by swapoff, which
- * takes the same lock - before any of the folios are waited on.
- */
-static struct swap_iocb *memcomp_writeback_plugged;
 
 static void memcomp_writeback_drain_schedule(int nid);
 static void memcomp_writeback_drain_worker(struct work_struct *work);
@@ -887,11 +880,6 @@ static inline void memcomp_compressed_bytes_sub(unsigned int bytes)
 	atomic64_sub(bytes, &memcomp_compressed_bytes);
 }
 
-static void memcomp_arch_restore(unsigned long token, struct folio *folio)
-{
-	arch_swap_restore(make_memcomp_entry(token), folio);
-}
-
 /* "Payload can satisfy a fault without swap IO". */
 
 #ifdef CONFIG_MEMCOMP_KUNIT_TEST
@@ -1000,7 +988,11 @@ static struct obj_cgroup *memcomp_objcg_get(struct folio *folio)
 	if (objcg)
 		return objcg;
 #endif
-	return get_obj_cgroup_from_folio(folio);
+	#ifdef CONFIG_MEMCG
+	return get_obj_cgroup_from_memcomp_page(&folio->page);
+#else
+	return NULL;
+#endif
 }
 
 /* Hold an additional metadata owner without bypassing the test model. */
@@ -1042,7 +1034,9 @@ static void memcomp_objcg_put(struct obj_cgroup *objcg)
 	if (modeled)
 		return;
 #endif
+#ifdef CONFIG_MEMCG
 	obj_cgroup_put(objcg);
+#endif
 }
 
 static int memcomp_objcg_charge(struct obj_cgroup *objcg, gfp_t gfp,
@@ -1174,7 +1168,7 @@ static void memcomp_slot_put_packed(swp_entry_t swap)
 static int memcomp_slot_count(swp_entry_t swap)
 {
 	if (READ_ONCE(mc16_kunit_real_swap))
-		return __swap_count(swap);
+		return swp_swapcount(swap);
 	return 0;
 }
 #else
@@ -1203,7 +1197,7 @@ static void memcomp_slot_put_packed(swp_entry_t swap)
 /* References on the slot, of entries and in-flight faults; racy by nature. */
 static int memcomp_slot_count(swp_entry_t swap)
 {
-	return __swap_count(swap);
+	return swp_swapcount(swap);
 }
 #endif
 
@@ -1586,7 +1580,7 @@ static unsigned int memcomp_writeback_level_floor_values(u64 pool_bytes,
 static unsigned int memcomp_writeback_level_floor(u64 pool_bytes)
 {
 	return memcomp_writeback_level_floor_values(pool_bytes,
-			(u64)totalram_pages() << PAGE_SHIFT);
+			(u64)READ_ONCE(totalram_pages) << PAGE_SHIFT);
 }
 
 /*
@@ -1672,7 +1666,7 @@ static unsigned long memcomp_writeback_gate_excess(int nid, u64 pool_bytes)
 	bool open = was;
 
 	excess = memcomp_writeback_gate_values(&open, in_pool, pool_bytes,
-					       totalram_pages());
+					       READ_ONCE(totalram_pages));
 	if (open != was &&
 	    atomic_cmpxchg(&memcomp_writeback_gate_open, was, open) == was &&
 	    open)
@@ -3192,7 +3186,7 @@ memcomp_detach_reclaim_ctx(struct memcomp_reclaim_ctx **ctxp,
 {
 	struct memcomp_reclaim_ctx *ctx = *ctxp;
 
-	lockdep_assert_preemption_disabled();
+	VM_WARN_ON_ONCE(preemptible());
 	lockdep_assert_held(&ctx->lock);
 	staging->timing = ctx->timing;
 #ifdef CONFIG_MEMCOMP_KUNIT_TEST
@@ -3542,7 +3536,8 @@ memcomp_arch_prepare_to_swap(struct folio *folio)
 	if (ret)
 		return ret;
 #endif
-	return arch_prepare_to_swap(folio);
+	/* The arm64 4.19 swap ABI has no per-page architecture metadata. */
+	return 0;
 }
 
 /* Allocate @nr_pages consecutive tokens, skipping fragmented free ranges. */
@@ -3708,7 +3703,7 @@ static int memcomp_writeback_slot_take(swp_entry_t *swapp)
 		if (get_nr_swap_pages() <= 0)
 			return -ENOSPC;
 		memcomp_writeback_slots_free =
-			get_swap_pages(want, memcomp_writeback_slot_pool, 0);
+			get_swap_pages(want, memcomp_writeback_slot_pool, 1);
 		if (!memcomp_writeback_slots_free)
 			return get_nr_swap_pages() <= 0 ? -ENOSPC : -ENOMEM;
 		/* Mark the whole reservation, including slots later returned unused. */
@@ -3749,8 +3744,8 @@ static int memcomp_swap_folio_alloc(struct folio **foliop,
 	__folio_set_locked(folio);
 	__folio_set_swapbacked(folio);
 
-	ret = add_to_swap_cache(folio, swap,
-				__GFP_HIGH | __GFP_NOMEMALLOC | __GFP_NOWARN, NULL);
+	ret = add_to_swap_cache(&folio->page, swap,
+				__GFP_HIGH | __GFP_NOMEMALLOC | __GFP_NOWARN);
 	if (ret) {
 		folio_unlock(folio);
 		folio_put(folio);
@@ -3760,7 +3755,7 @@ static int memcomp_swap_folio_alloc(struct folio **foliop,
 
 	ret = memcomp_slot_dup(swap);
 	if (ret) {
-		delete_from_swap_cache(folio);
+		delete_from_swap_cache(&folio->page);
 		folio_unlock(folio);
 		folio_put(folio);
 		return ret;
@@ -4341,7 +4336,7 @@ static unsigned long memcomp_shrinker_count(struct shrinker *shrinker,
 	if (get_nr_swap_pages() <= 0)
 		return 0;
 	/* Backing swap can live in a swapfile filesystem. */
-	if (!gfp_has_io_fs(sc->gfp_mask))
+	if ((sc->gfp_mask & (__GFP_IO | __GFP_FS)) != (__GFP_IO | __GFP_FS))
 		return 0;
 	/* A direct-reclaim caller must never issue backing I/O. */
 	if (!current_is_kswapd())
@@ -4396,7 +4391,7 @@ static unsigned long memcomp_shrinker_scan(struct shrinker *shrinker,
 		return SHRINK_STOP;
 	if (get_nr_swap_pages() <= 0)
 		return SHRINK_STOP;
-	if (!gfp_has_io_fs(sc->gfp_mask))
+	if ((sc->gfp_mask & (__GFP_IO | __GFP_FS)) != (__GFP_IO | __GFP_FS))
 		return SHRINK_STOP;
 	if (!current_is_kswapd())
 		return SHRINK_STOP;
@@ -4477,7 +4472,7 @@ unsigned int memcomp_pte_batch(pte_t *start_pte, unsigned int max_nr)
 	if (!max_nr)
 		return 0;
 
-	first_pte = ptep_get(start_pte);
+	first_pte = READ_ONCE(*(start_pte));
 	if (!is_swap_pte(first_pte))
 		return 0;
 
@@ -4489,7 +4484,7 @@ unsigned int memcomp_pte_batch(pte_t *start_pte, unsigned int max_nr)
 		pte_t pte;
 		swp_entry_t entry;
 
-		pte = ptep_get(start_pte + i);
+		pte = READ_ONCE(*(start_pte + i));
 		if (!is_swap_pte(pte))
 			break;
 
@@ -4499,11 +4494,9 @@ unsigned int memcomp_pte_batch(pte_t *start_pte, unsigned int max_nr)
 		if (swp_offset(entry) != (swp_offset(first_entry) ?
 					  swp_offset(first_entry) + i : 0))
 			break;
-		if (pte_swp_exclusive(pte) != pte_swp_exclusive(first_pte))
+		if (memcomp_pte_exclusive(pte) != memcomp_pte_exclusive(first_pte))
 			break;
 		if (pte_swp_soft_dirty(pte) != pte_swp_soft_dirty(first_pte))
-			break;
-		if (pte_swp_uffd_wp(pte) != pte_swp_uffd_wp(first_pte))
 			break;
 	}
 
@@ -4511,18 +4504,36 @@ unsigned int memcomp_pte_batch(pte_t *start_pte, unsigned int max_nr)
 }
 
 /*
- * Use as a branch condition: a successful map retains both its PTE spinlock
- * and the RCU read lock from __pte_offset_map(); NULL retains neither.
- * Keep both real conditional contexts visible here rather than returning
- * them through pte_offset_map_lock()'s inline wrapper.
+ * arm64 defers freeing PTE pages through RCU sched. A local PMD snapshot
+ * determines both the PTL and PTE address. Recheck after locking in case
+ * collapse or a concurrent split replaced the table.
  */
-#define memcomp_pte_map_lock(mm, pmd, address, ptep, ptlp) \
-	({ \
-		spinlock_t **__ptlp = (ptlp); \
-		__cond_lock(RCU, __cond_lock(*__ptlp, \
-			*(ptep) = __pte_offset_map_lock((mm), (pmd), \
-						     (address), __ptlp))); \
-	})
+static bool memcomp_pte_map_lock(struct mm_struct *mm, pmd_t *pmd,
+				 unsigned long address, pte_t **ptep,
+				 spinlock_t **ptlp)
+{
+	pmd_t old;
+
+	rcu_read_lock_sched();
+	old = READ_ONCE(*pmd);
+	if (!pmd_table(old))
+		goto retry;
+	*ptep = pte_offset_map_lock(mm, &old, address, ptlp);
+	if (likely(pmd_val(old) == pmd_val(READ_ONCE(*pmd))))
+		return true;
+
+	pte_unmap_unlock(*ptep, *ptlp);
+retry:
+	*ptep = NULL;
+	rcu_read_unlock_sched();
+	return false;
+}
+
+static inline void memcomp_pte_unmap_unlock(pte_t *pte, spinlock_t *ptl)
+{
+	pte_unmap_unlock(pte, ptl);
+	rcu_read_unlock_sched();
+}
 
 #include "memcomp/zero_load.h"
 
@@ -4533,13 +4544,13 @@ static vm_fault_t memcomp_fault_sigbus_or_retry(struct vm_fault *vmf)
 	if (!memcomp_pte_map_lock(vma->vm_mm, vmf->pmd, vmf->address,
 				  &vmf->pte, &vmf->ptl))
 		return 0;
-	if (!pte_same(ptep_get(vmf->pte), vmf->orig_pte)) {
-		pte_unmap_unlock(vmf->pte, vmf->ptl);
+	if (!pte_same(READ_ONCE(*(vmf->pte)), vmf->orig_pte)) {
+		memcomp_pte_unmap_unlock(vmf->pte, vmf->ptl);
 		vmf->pte = NULL;
 		return 0;
 	}
 
-	pte_unmap_unlock(vmf->pte, vmf->ptl);
+	memcomp_pte_unmap_unlock(vmf->pte, vmf->ptl);
 	vmf->pte = NULL;
 	return VM_FAULT_SIGBUS;
 }
@@ -4555,34 +4566,26 @@ static bool memcomp_map_resident(struct vm_area_struct *vma,
 				     pte_t orig_pte, struct folio *folio,
 				     struct page *page, bool write)
 {
-	bool exclusive = pte_swp_exclusive(orig_pte);
-	rmap_t rmap_flags = RMAP_NONE;
+	bool exclusive = memcomp_pte_exclusive(orig_pte);
 	bool dirty = false;
 	pte_t pte;
 
 	pte = mk_pte(page, vma->vm_page_prot);
 	if (pte_swp_soft_dirty(orig_pte))
 		pte = pte_mksoft_dirty(pte);
-	if (pte_swp_uffd_wp(orig_pte))
-		pte = pte_mkuffd_wp(pte);
-	if (exclusive &&
-	    (vma->vm_flags & VM_WRITE) && !userfaultfd_pte_wp(vma, pte) &&
-	    !pte_needs_soft_dirty_wp(vma, pte)) {
-		pte = pte_mkwrite(pte, vma);
+	if (exclusive && (vma->vm_flags & VM_WRITE)) {
+		pte = pte_mkwrite(pte);
 		if (write) {
 			pte = pte_mkdirty(pte);
 			dirty = true;
 		}
 	}
-	if (exclusive)
-		rmap_flags = RMAP_EXCLUSIVE;
 
 	add_mm_counter(vma->vm_mm, MM_ANONPAGES, 1);
 	add_mm_counter(vma->vm_mm, MM_SWAPENTS, -1);
-	flush_icache_pages(vma, page, 1);
-	folio_add_anon_rmap_pte(folio, page, vma, address, rmap_flags);
+	do_page_add_anon_rmap(page, vma, address, exclusive ? RMAP_EXCLUSIVE : 0);
 	set_pte_at(vma->vm_mm, address, ptep, pte);
-	arch_do_swap_page_nr(vma->vm_mm, vma, address, pte, pte, 1);
+	arch_do_swap_page(vma->vm_mm, vma, address, pte, orig_pte);
 	update_mmu_cache(vma, address, ptep);
 	return dirty;
 }
@@ -4649,7 +4652,7 @@ unsigned long memcomp_shadow_token(void *shadow)
 
 /*
  * Shmem/tmpfs variant: compress a folio and return the token.  This does not
- * leave a token in folio->swap; the caller (shmem_writepage) stores it in the
+ * leave a token on the page; the caller (shmem_writepage) stores it in the
  * page-cache xarray via shmem_delete_from_page_cache().
  */
 
@@ -4713,16 +4716,21 @@ bool memcomp_reserve_eligible(struct folio *folio)
  */
 #define MEMCOMP_RESTORE_WALKS	3
 
-static bool memcomp_folio_dirty_one(struct folio *folio,
+static bool memcomp_folio_dirty_one(struct page *page,
 				    struct vm_area_struct *vma,
 				    unsigned long address, void *arg)
 {
-	DEFINE_FOLIO_VMA_WALK(pvmw, folio, vma, address, PVMW_SYNC);
+	struct page_vma_mapped_walk pvmw = {
+		.page = page,
+		.vma = vma,
+		.address = address,
+		.flags = PVMW_SYNC,
+	};
 	bool *dirty = arg;
 
 	while (page_vma_mapped_walk(&pvmw)) {
 		if (pvmw.pte)
-			*dirty = pte_dirty(ptep_get(pvmw.pte));
+			*dirty = pte_dirty(READ_ONCE(*(pvmw.pte)));
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 		else
 			*dirty = pmd_dirty(*pvmw.pmd);
@@ -4742,13 +4750,13 @@ bool memcomp_folio_dirty(struct folio *folio)
 	struct rmap_walk_control rwc = {
 		.arg = &dirty,
 		.rmap_one = memcomp_folio_dirty_one,
-		.anon_lock = folio_lock_anon_vma_read,
+		.anon_lock = page_lock_anon_vma_read,
 	};
 
 	if (folio_test_dirty(folio))
 		return true;
 	/* A writable swap-in PTE can be dirtied without another write fault. */
-	rmap_walk(folio, &rwc);
+	rmap_walk(&folio->page, &rwc);
 	return dirty || folio_test_dirty(folio);
 }
 
@@ -4925,9 +4933,9 @@ void memcomp_async_put(struct memcomp_async *async)
 		memcomp_async_give(&memcomp_async_pool, async);
 }
 
-static void memcomp_async_done(void *data, int err)
+static void memcomp_async_done(struct crypto_async_request *request, int err)
 {
-	struct memcomp_async_req *r = data;
+	struct memcomp_async_req *r = request->data;
 	struct memcomp_async *async = r->async;
 
 	/* A backlogged request has been started; it completes later. */
@@ -4963,8 +4971,8 @@ bool memcomp_async_submit(struct memcomp_async *async,
 	if (!async || !folio_test_locked(folio) ||
 	    nr_pages > MEMCOMP_ASYNC_PAGES - async->nr)
 		return false;
-	if (folio_mapped(folio) || folio_maybe_dma_pinned(folio) ||
-	    folio_ref_count(folio) != 1 + nr_pages)
+	if (folio_mapped(folio) ||
+	    memcomp_folio_referenced(folio, 1 + nr_pages))
 		return false;
 
 	/* The batch bounds the number of outstanding requests. */
@@ -4979,9 +4987,8 @@ bool memcomp_async_submit(struct memcomp_async *async,
 		r->folio = folio;
 		r->same_filled = false;
 		/* The store keeps these as they are, without a payload. */
-		src = kmap_local_folio(folio, i * PAGE_SIZE);
+		src = memcomp_folio_address(folio, i * PAGE_SIZE);
 		same = page_same_filled(src, &element);
-		kunmap_local(src);
 		if (same) {
 			r->ret = 0;
 			r->len = 0;
@@ -5001,7 +5008,7 @@ bool memcomp_async_submit(struct memcomp_async *async,
 		ret = crypto_acomp_compress(r->req);
 		/* Anything else, and the request is done without a callback. */
 		if (ret != -EINPROGRESS && ret != -EBUSY)
-			memcomp_async_done(r, ret);
+			memcomp_async_done(&r->req->base, ret);
 	}
 	async->nr += nr_pages;
 	return true;
@@ -5014,7 +5021,7 @@ bool memcomp_async_submit(struct memcomp_async *async,
 void memcomp_async_wait(struct memcomp_async *async)
 {
 	if (async && !atomic_dec_and_test(&async->pending))
-		wait_for_completion_state(&async->done, TASK_IDLE);
+		wait_for_completion_io(&async->done);
 }
 
 /*

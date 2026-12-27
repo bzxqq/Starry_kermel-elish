@@ -195,11 +195,11 @@ static bool mc16_test_anon_finalize(struct mc16_test_anon_store *f)
 	}
 	if (!locked)
 		folio_lock(folio);
-	/* Low-level reserve returns the token without binding folio->swap. */
-	saved_swap = folio->swap;
+	/* Low-level reserve returns the token without binding memcomp_folio_swap(folio). */
+	saved_swap = memcomp_folio_swap(folio);
 	swapbacked = folio_test_swapbacked(folio);
 	__folio_set_swapbacked(folio);
-	folio->swap = make_memcomp_entry(f->token);
+	memcomp_folio_set_swap(folio, make_memcomp_entry(f->token));
 	released = mc16_release_folio(folio);
 	if (released) {
 		folio_ref_unfreeze(folio, 1);
@@ -207,7 +207,7 @@ static bool mc16_test_anon_finalize(struct mc16_test_anon_store *f)
 			f->owner_dropped[i] = true;
 	}
 	/* Restore the allocator-only parent fixture, not a live source owner. */
-	folio->swap = saved_swap;
+	memcomp_folio_set_swap(folio, saved_swap);
 	if (!swapbacked)
 		__folio_clear_swapbacked(folio);
 	if (!locked)

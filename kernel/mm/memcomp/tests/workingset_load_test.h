@@ -1055,7 +1055,7 @@ static void memcomp_test_workingset_load_transport(struct kunit *test)
 			after_marked = swap_memcomp_transport_test(si, offset);
 
 			/* Ordinary reservation, with no memcomp tagging or cursor edits. */
-			nr = get_swap_pages(1, &ordinary, 0);
+			nr = get_swap_pages(1, &ordinary, 1);
 			if (nr) {
 				same_device = swp_type(ordinary) == si->type;
 				if (same_device) {

@@ -130,12 +130,12 @@ static void mc16_migt_cleanup(void *data)
 		mc16_ref_put(&f->refs[i]);
 	}
 	if (src) {
-		src->swap.val = 0;
+		memcomp_folio_clear_swap(src);
 		src->mapping = NULL;
 		folio_clear_swapbacked(src);
 	}
 	if (dst) {
-		dst->swap.val = 0;
+		memcomp_folio_clear_swap(dst);
 		dst->mapping = NULL;
 		folio_clear_swapbacked(dst);
 	}
@@ -241,7 +241,7 @@ mc16_migt_begin(struct kunit *test, unsigned int nr, unsigned int state)
 		mc16_account_reservation(&f->refs[i]);
 		f->tokens[i] = f->refs[i].token;
 	}
-	src->swap = make_memcomp_entry(f->tokens[0]);
+	memcomp_folio_set_swap(src, make_memcomp_entry(f->tokens[0]));
 	if (state == MC16_PENDING)
 		return f;
 	for (i = 0; i < nr; i++) {
@@ -475,7 +475,7 @@ static void mc16_migt_success(struct kunit *test, unsigned int state)
 						      &before, true));
 	ret = mc16_migt_call(f, false, true, true, false);
 	KUNIT_ASSERT_EQ(test, ret, 1);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, f->base->account->swap.val);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, f->base->account->swap.val);
 	mc16_migt_unchanged(f, f->base->dst);
 	KUNIT_ASSERT_TRUE(test,
 			  mc16_migt_metadata_snapshot(f, f->base->dst,
@@ -518,7 +518,7 @@ static void memcomp_test_migrate_rollback(struct kunit *test)
 	KUNIT_EXPECT_TRUE(test, f->all_pinned);
 	mc16_migt_unchanged(f, f->base->dst);
 	mc16_migt_call(f, true, true, true, true);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, 0UL);
 	KUNIT_ASSERT_EQ(test, f->nr_trace, 2 * f->nr);
 	for (i = 0; i < f->nr; i++) {
 		KUNIT_EXPECT_EQ(test, f->trace[i], i);
@@ -536,11 +536,11 @@ static void mc16_migt_partial(struct kunit *test, bool race)
 	KUNIT_ASSERT_NOT_NULL(test, f);
 	f->fail_index = 2;
 	f->race = race;
-	f->base->dst->swap = swp_entry(0, 777);
+	f->base->memcomp_folio_set_swap(dst, swp_entry(0, 777));
 	mc16_migt_snapshot(f, &f->before, f->base->account);
 	ret = mc16_migt_call(f, false, true, true, true);
 	KUNIT_EXPECT_EQ(test, ret, -EAGAIN);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, swp_entry(0, 777).val);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, swp_entry(0, 777).val);
 	KUNIT_EXPECT_TRUE(test, f->all_pinned);
 	KUNIT_EXPECT_TRUE(test, f->old_owner_seen);
 	KUNIT_ASSERT_EQ(test, f->nr_trace, 5U);
@@ -573,7 +573,7 @@ static void memcomp_test_migrate_pending(struct kunit *test)
 	ret = mc16_migt_call(f, false, true, true, true);
 	KUNIT_EXPECT_EQ(test, ret, -EAGAIN);
 	KUNIT_EXPECT_EQ(test, f->nr_trace, 0U);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, 0UL);
 	mc16_migt_unchanged(f, f->base->account);
 }
 
@@ -606,7 +606,7 @@ static void mc16_migt_reject(struct kunit *test, bool wrong_owner)
 	mutex_unlock(memcomp_lock_of(ref->token));
 	KUNIT_EXPECT_EQ(test, ret, -EAGAIN);
 	KUNIT_EXPECT_EQ(test, f->nr_trace, 0U);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, 0UL);
 	mc16_migt_unchanged(f, f->base->account);
 	mc16_migt_bytes(f);
 }
@@ -632,7 +632,7 @@ static void memcomp_test_migrate_missing(struct kunit *test)
 	ret = mc16_migt_call(f, false, true, true, true);
 	KUNIT_EXPECT_EQ(test, ret, -EAGAIN);
 	KUNIT_EXPECT_EQ(test, f->nr_trace, 0U);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, 0UL);
 	mc16_migt_unchanged(f, f->base->account);
 	mc16_migt_bytes(f);
 }
@@ -648,7 +648,7 @@ static void memcomp_test_migrate_locks(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, ret, -EAGAIN);
 	ret = mc16_migt_call(f, false, true, false, false);
 	KUNIT_EXPECT_EQ(test, ret, -EAGAIN);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, 0UL);
 	mc16_migt_unchanged(f, f->base->account);
 	mc16_migt_bytes(f);
 }
@@ -665,7 +665,7 @@ static void memcomp_test_migrate_rollback_missing(struct kunit *test)
 	mc16_ref_put(&f->refs[3]);
 	mc16_migt_snapshot(f, &f->before, f->base->dst);
 	mc16_migt_call(f, true, true, true, false);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, 0UL);
 	mc16_migt_unchanged(f, f->base->account);
 	mc16_migt_bytes(f);
 }
@@ -676,9 +676,9 @@ static void memcomp_test_migrate_rollback_invalid(struct kunit *test)
 
 	KUNIT_ASSERT_NOT_NULL(test, f);
 	mc16_migt_snapshot(f, &f->before, f->base->account);
-	f->base->dst->swap = make_memcomp_entry(U32_MAX);
+	f->base->memcomp_folio_set_swap(dst, make_memcomp_entry(U32_MAX));
 	mc16_migt_call(f, true, true, true, false);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, 0UL);
 	mc16_migt_unchanged(f, f->base->account);
 }
 
@@ -697,13 +697,13 @@ static void memcomp_test_migrate_incompressible(struct kunit *test)
 	folio_lock(src);
 	folio_lock(dst);
 	folio_set_incompressible(src, memcomp_folio_hash(src));
-	marker = src->swap.val;
+	marker = memcomp_folio_swap(src).val;
 	ret = mc16_migrate_folio(dst, src);
-	moved = dst->swap.val;
+	moved = memcomp_folio_swap(dst).val;
 	mc16_migrate_folio_rollback(dst, src);
-	rolled_back = dst->swap.val;
-	src->swap.val = 0;
-	dst->swap.val = 0;
+	rolled_back = memcomp_folio_swap(dst).val;
+	memcomp_folio_clear_swap(src);
+	memcomp_folio_clear_swap(dst);
 	src->mapping = NULL;
 	folio_clear_swapbacked(src);
 	folio_unlock(dst);
@@ -761,7 +761,7 @@ static void memcomp_test_migrate_range(struct kunit *test)
 	ret = mc16_migt_call(f, false, true, true, false);
 	f->base->account->swap = saved;
 	KUNIT_EXPECT_EQ(test, ret, -EAGAIN);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, 0UL);
 	mc16_migt_unchanged(f, f->base->account);
 }
 
@@ -787,7 +787,7 @@ static void memcomp_test_migrate_record_geometry(struct kunit *test)
 	mutex_unlock(memcomp_lock_of(ref->token));
 	KUNIT_EXPECT_EQ(test, ret, -EAGAIN);
 	KUNIT_EXPECT_EQ(test, f->nr_trace, 0U);
-	KUNIT_EXPECT_EQ(test, f->base->dst->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->base->memcomp_folio_swap(dst).val, 0UL);
 	mc16_migt_unchanged(f, f->base->account);
 	mc16_migt_bytes(f);
 }

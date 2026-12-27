@@ -20,6 +20,7 @@
 #ifndef _LINUX_MEMCONTROL_H
 #define _LINUX_MEMCONTROL_H
 #include <linux/cgroup.h>
+#include <linux/kref.h>
 #include <linux/vm_event_item.h>
 #include <linux/hardirq.h>
 #include <linux/jump_label.h>
@@ -75,6 +76,14 @@ struct mem_cgroup_reclaim_cookie {
 
 #define MEM_CGROUP_ID_SHIFT	16
 #define MEM_CGROUP_ID_MAX	USHRT_MAX
+#ifdef CONFIG_MEMCOMP
+struct obj_cgroup {
+	struct kref ref;
+	struct mem_cgroup *memcg;
+	struct list_head list;
+	unsigned long bytes;
+};
+#endif
 
 struct mem_cgroup_id {
 	int id;
@@ -199,6 +208,10 @@ struct mem_cgroup {
 
 	/* Private memcg ID. Used to ID objects that outlive the cgroup */
 	struct mem_cgroup_id id;
+#ifdef CONFIG_MEMCOMP
+	struct obj_cgroup *memcomp_objcg;
+	struct list_head memcomp_objcgs;
+#endif
 
 	/* Accounted resources */
 	struct page_counter memory;
@@ -440,6 +453,20 @@ struct mem_cgroup *mem_cgroup_from_id(unsigned short id);
 
 #ifdef CONFIG_MEMCOMP
 /* The caller stabilizes the source page and owns a reference to any nonzero ID. */
+struct obj_cgroup *get_obj_cgroup_from_memcomp_page(struct page *page);
+struct mem_cgroup *get_mem_cgroup_from_objcg(struct obj_cgroup *objcg);
+int obj_cgroup_charge(struct obj_cgroup *objcg, gfp_t gfp, size_t bytes);
+void obj_cgroup_uncharge(struct obj_cgroup *objcg, size_t bytes);
+void obj_cgroup_put(struct obj_cgroup *objcg);
+
+static inline void obj_cgroup_get(struct obj_cgroup *objcg)
+{
+	kref_get(&objcg->ref);
+}
+
+int mem_cgroup_try_charge_memcomp(struct page *page, struct mm_struct *mm,
+				  gfp_t gfp, unsigned short id,
+				  struct mem_cgroup **memcgp);
 int mem_cgroup_memcomp_id_get_checked(struct page *page, unsigned short *id);
 unsigned short mem_cgroup_memcomp_id_get(struct page *page);
 bool mem_cgroup_memcomp_id_get_ref(unsigned short id);
@@ -839,6 +866,14 @@ void mem_cgroup_split_huge_fixup(struct page *head);
 
 #define MEM_CGROUP_ID_SHIFT	0
 #define MEM_CGROUP_ID_MAX	0
+#ifdef CONFIG_MEMCOMP
+struct obj_cgroup {
+	struct kref ref;
+	struct mem_cgroup *memcg;
+	struct list_head list;
+	unsigned long bytes;
+};
+#endif
 
 struct mem_cgroup;
 
@@ -981,6 +1016,14 @@ static inline struct mem_cgroup *mem_cgroup_from_id(unsigned short id)
 }
 
 #ifdef CONFIG_MEMCOMP
+static inline int mem_cgroup_try_charge_memcomp(struct page *page,
+			struct mm_struct *mm, gfp_t gfp, unsigned short id,
+			struct mem_cgroup **memcgp)
+{
+	*memcgp = NULL;
+	return 0;
+}
+
 static inline int mem_cgroup_memcomp_id_get_checked(struct page *page,
 						    unsigned short *id)
 {

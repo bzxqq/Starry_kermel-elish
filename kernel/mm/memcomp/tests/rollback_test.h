@@ -66,7 +66,7 @@ static void memcomp_test_public_rollback_restored(struct kunit *test)
 
 	KUNIT_ASSERT_NOT_NULL(test, f);
 	KUNIT_ASSERT_TRUE(test, mc16_rb_reserve(f));
-	token = swp_offset(f->folio->swap);
+	token = swp_offset(f->memcomp_folio_swap(folio));
 	KUNIT_ASSERT_EQ(test, mc16_flt_escape(f, 0), 0);
 	mmap_read_lock(f->mm);
 	folio_lock(f->folio);
@@ -84,7 +84,7 @@ static void memcomp_test_public_rollback_restored(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, after.rewalks, before.rewalks);
 	KUNIT_EXPECT_EQ(test, after.missed, before.missed);
 	KUNIT_EXPECT_EQ(test, after.pending, before.pending - 1);
-	KUNIT_EXPECT_EQ(test, f->folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(folio).val, 0UL);
 	KUNIT_EXPECT_FALSE(test, memcomp_entry_present(token));
 	mc16_flt_expect_present(f, 0, f->addr);
 	mc16_rb_expect_bytes(f);
@@ -102,7 +102,7 @@ static void memcomp_test_public_rollback_lookup_only(struct kunit *test)
 	KUNIT_ASSERT_NOT_NULL(test, f);
 	pins = atomic_read(&f->anon_vma->refcount);
 	KUNIT_ASSERT_TRUE(test, mc16_rb_reserve(f));
-	token = swp_offset(f->folio->swap);
+	token = swp_offset(f->memcomp_folio_swap(folio));
 	KUNIT_ASSERT_EQ(test, mc16_flt_hold(f), 0);
 	before = mc16_rb_counts();
 	mc16_rb_rollback(f);
@@ -114,7 +114,7 @@ static void memcomp_test_public_rollback_lookup_only(struct kunit *test)
 	/* Pending slots remain live while the two lookup guards are held. */
 	KUNIT_EXPECT_EQ(test, after.pending, before.pending);
 	KUNIT_EXPECT_EQ(test, atomic_read(&f->anon_vma->refcount), pins);
-	KUNIT_EXPECT_EQ(test, f->folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(folio).val, 0UL);
 	for (i = 0; i < f->nr; i++) {
 		KUNIT_EXPECT_EQ(test, refcount_read(&f->guards[i].slot->refs), 1U);
 		KUNIT_EXPECT_FALSE(test, mc16_flt_flags(&f->guards[i], false) & MC16_F_OWNER);
@@ -135,7 +135,7 @@ static void memcomp_test_public_rollback_rewalk(struct kunit *test)
 
 	KUNIT_ASSERT_NOT_NULL(test, f);
 	KUNIT_ASSERT_TRUE(test, mc16_rb_reserve(f));
-	token = swp_offset(f->folio->swap);
+	token = swp_offset(f->memcomp_folio_swap(folio));
 	KUNIT_ASSERT_EQ(test, mc16_flt_hold(f), 0);
 	for (i = 0; i < f->nr; i++)
 		KUNIT_ASSERT_EQ(test, mc16_flt_escape(f, i), 0);

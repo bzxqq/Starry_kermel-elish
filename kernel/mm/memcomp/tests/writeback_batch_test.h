@@ -232,7 +232,7 @@ static int mc16_test_wbb_alloc(struct folio **foliop, swp_entry_t *swapp)
 	}
 	folio_lock(folio);
 	__folio_set_swapbacked(folio);
-	folio->swap = swap;
+	memcomp_folio_set_swap(folio, swap);
 	dst = kmap_local_folio(folio, 0);
 	memset(dst, 0xa7, PAGE_SIZE);
 	kunmap_local(dst);

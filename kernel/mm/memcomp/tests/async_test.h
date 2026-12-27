@@ -284,7 +284,7 @@ static bool mc16_act_reserve(struct mc16_act *f, unsigned int index)
 	folio_lock(folio);
 	reserved = memcomp_reserve(folio);
 	if (reserved)
-		f->token[index] = swp_offset(folio->swap);
+		f->token[index] = swp_offset(memcomp_folio_swap(folio));
 	folio_unlock(folio);
 	return reserved;
 }

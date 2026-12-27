@@ -16,10 +16,11 @@ static void *mc16_store_eviction(struct folio *folio,
 				 struct mem_cgroup *target_memcg)
 {
 	KUNIT_STATIC_STUB_REDIRECT(mc16_store_eviction, folio, target_memcg);
-	return workingset_memcomp_eviction(folio, target_memcg);
+	return workingset_memcomp_eviction(&folio->page, target_memcg);
 }
 #else
-#define mc16_store_eviction workingset_memcomp_eviction
+#define mc16_store_eviction(folio, target_memcg) \
+	workingset_memcomp_eviction(&(folio)->page, target_memcg)
 #endif
 
 static inline int

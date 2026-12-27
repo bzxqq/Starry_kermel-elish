@@ -762,6 +762,12 @@ copy_one_pte(struct mm_struct *dst_mm, struct mm_struct *src_mm,
 			/* A source PTE keeps a reference while its lock is held. */
 			if (WARN_ON_ONCE(!memcomp_entry_get(swp_offset(entry))))
 				return entry.val;
+#ifdef CONFIG_MEMCOMP
+			if (memcomp_pte_exclusive(pte)) {
+				pte = memcomp_pte_clear_exclusive(pte);
+				set_pte_at(src_mm, addr, src_pte, pte);
+			}
+#endif
 			rss[MM_SWAPENTS]++;
 		} else if (is_migration_entry(entry)) {
 			page = migration_entry_to_page(entry);

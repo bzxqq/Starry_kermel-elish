@@ -457,7 +457,7 @@ static int mc16_bs_publish(struct mc16_bs *f, unsigned int index)
 	folio_lock(folio);
 	if (!memcomp_reserve(folio))
 		goto out;
-	f->tokens[index] = swp_offset(folio->swap);
+	f->tokens[index] = swp_offset(memcomp_folio_swap(folio));
 	if (!memcomp_entry_get(f->tokens[index]))
 		goto out;
 	f->held[index] = true;

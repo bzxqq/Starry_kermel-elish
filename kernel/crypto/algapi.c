@@ -296,6 +296,7 @@ found:
 		goto complete;
 
 	alg->cra_flags |= CRYPTO_ALG_TESTED;
+	crypto_notify(CRYPTO_MSG_ALG_LOADED, alg);
 
 	list_for_each_entry(q, &crypto_alg_list, cra_list) {
 		if (q == alg)

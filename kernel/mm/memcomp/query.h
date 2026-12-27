@@ -4,7 +4,7 @@
 
 #include <linux/errno.h>
 #include <linux/limits.h>
-#include <linux/minmax.h>
+#include <linux/kernel.h>
 
 /* Include after zero/storage/access/refs/span. Public dispatch is separate. */
 

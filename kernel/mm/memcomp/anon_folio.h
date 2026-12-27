@@ -31,9 +31,9 @@ mc16_anon_store_internal(struct folio *folio,
 	if (!nr_pages || nr_pages > MEMCOMP_MAX_COMPRESS_PAGES ||
 	    !folio_test_anon(folio) || !folio_test_swapbacked(folio) ||
 	    folio_test_mlocked(folio) || folio_mapping(folio) ||
-	    folio_test_swapcache(folio) || !is_memcomp_entry(folio->swap))
+	    folio_test_swapcache(folio) || !is_memcomp_entry(memcomp_folio_swap(folio)))
 		return false;
-	token = swp_offset(folio->swap);
+	token = swp_offset(memcomp_folio_swap(folio));
 	if (!token || token > U32_MAX)
 		return false;
 	if (folio_test_large(folio) && mc16_get(token, &head)) {
@@ -45,8 +45,8 @@ mc16_anon_store_internal(struct folio *folio,
 	if (old_nr != nr_pages ||
 	    !mc16_span_get(token, folio, nr_pages, true, refs))
 		return false;
-	if (folio_maybe_dma_pinned(folio) ||
-	    folio_ref_count(folio) != 1 + nr_pages || folio_mapped(folio)) {
+	if (memcomp_folio_referenced(folio, 1 + nr_pages) ||
+	    folio_mapped(folio)) {
 		*failure = MEMCOMP_ANON_STORE_FOLIO_BUSY;
 		ret = -EBUSY;
 		goto out;
@@ -56,10 +56,9 @@ mc16_anon_store_internal(struct folio *folio,
 		ret = -EIO;
 		goto out;
 	}
-	src = kmap_local_folio(folio, 0);
+	src = memcomp_folio_address(folio, 0);
 	ret = mc16_anon_refresh_full(ctxp, src, nr_pages, store, refs,
 				     &has_anon_vma);
-	kunmap_local(src);
 	if (!ret && has_anon_vma) {
 		mutex_lock(memcomp_lock_of(refs[0].token));
 		store->anon_vma = mc16_span_take_anon_vma_locked(&refs[0], folio,

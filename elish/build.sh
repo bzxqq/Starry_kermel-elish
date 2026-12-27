@@ -19,16 +19,19 @@ done
 
 build elish_defconfig
 if [[ "${MEMCOMP:-false}" == true ]]; then
-    scripts/config --file out/.config -e FRONTSWAP -d ZSWAP -e MEMCOMP
+    scripts/config --file out/.config -d ZRAM -d ZSWAP -e ZSMALLOC -e MEMCOMP
 fi
 build olddefconfig
 
-for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS ZRAM LRU_GEN LRU_GEN_ENABLED; do
+for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS LRU_GEN LRU_GEN_ENABLED; do
     grep -x "CONFIG_$opt=y" out/.config || { echo "Missing CONFIG_$opt"; exit 1; }
 done
 if [[ "${MEMCOMP:-false}" == true ]]; then
-    grep -x CONFIG_FRONTSWAP=y out/.config
     grep -x CONFIG_MEMCOMP=y out/.config
+    grep -x CONFIG_CRYPTO_ZSTD=y out/.config
+    grep -x "# CONFIG_ZRAM is not set" out/.config
+else
+    grep -x CONFIG_ZRAM=y out/.config
 fi
 
 # KernelSU uses the generated SELinux headers when its objects are built.

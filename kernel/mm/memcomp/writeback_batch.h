@@ -67,7 +67,7 @@ static void mc16_writeback_submit(struct folio *folio,
 #ifdef CONFIG_MEMCOMP_KUNIT_TEST
 	KUNIT_STATIC_STUB_REDIRECT(mc16_writeback_submit, folio, wbc);
 #endif
-	__swap_writepage(folio, wbc);
+	__swap_writepage(&folio->page, wbc, end_swap_bio_write);
 }
 
 static int mc16_writeback_backing_dup(swp_entry_t swap)
@@ -203,7 +203,6 @@ static int mc16_writeback_write_slot(unsigned int first, unsigned int nr)
 {
 	struct writeback_control wbc = {
 		.sync_mode = WB_SYNC_NONE,
-		.swap_plug = &memcomp_writeback_plugged,
 	};
 	struct mc16_writeback_slot *s;
 	bool packed = nr > 1;
@@ -223,7 +222,7 @@ static int mc16_writeback_write_slot(unsigned int first, unsigned int nr)
 	if (ret)
 		return ret;
 
-	dst = kmap_local_folio(folio, 0);
+	dst = memcomp_folio_address(folio, 0);
 	for (i = first; i < first + nr; i++) {
 		struct mc16_writeback_member *m = &mc16_writeback_members[i];
 		u16 encoded_length;
@@ -258,7 +257,6 @@ static int mc16_writeback_write_slot(unsigned int first, unsigned int nr)
 	}
 	if (!ret && packed)
 		memset(dst + off, 0, PAGE_SIZE - off);
-	kunmap_local(dst);
 	if (ret) {
 		memcomp_drop_swapcache_page(&folio->page, false);
 		memcomp_slot_put(swap);
@@ -347,10 +345,7 @@ static inline int mc16_writeback_batch_flush(unsigned long *freedp)
 
 	lockdep_assert_held(&memcomp_writeback_lock);
 	ret = mc16_writeback_close_open();
-	if (memcomp_writeback_plugged) {
-		swap_write_unplug(memcomp_writeback_plugged);
-		memcomp_writeback_plugged = NULL;
-	}
+	blk_flush_plug(current);
 	for (i = 0; i < mc16_writeback_batch_used; i++)
 		folio_wait_writeback(mc16_writeback_batch[i].folio);
 	for (i = 0; i < mc16_writeback_batch_used; i++) {
@@ -359,7 +354,7 @@ static inline int mc16_writeback_batch_flush(unsigned long *freedp)
 		int error;
 
 		folio_lock(folio);
-		if (folio_test_dirty(folio)) {
+		if (folio_test_dirty(folio) || PageError(&folio->page)) {
 			unsigned int j;
 
 			memcomp_drop_swapcache_page(&folio->page, true);

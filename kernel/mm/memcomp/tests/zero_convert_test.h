@@ -666,9 +666,9 @@ static void memcomp_test_zero_convert_move_miss(struct kunit *test)
 	mc16_test_zc_events(f, &before, 0);
 	/* The checks above cover conversion miss before source exit. */
 	folio_lock(f->folio);
-	saved_swap = f->folio->swap;
+	saved_swap = f->memcomp_folio_swap(folio);
 	/* The low-level reservation has not bound its token to the source. */
-	f->folio->swap = make_memcomp_entry(f->tokens[0]);
+	f->memcomp_folio_set_swap(folio, make_memcomp_entry(f->tokens[0]));
 	folio_unlock(f->folio);
 	ret = mc16_flt_release(f->folio);
 	if (ret) {
@@ -677,7 +677,7 @@ static void memcomp_test_zero_convert_move_miss(struct kunit *test)
 	} else {
 		/* Failed release leaves OWNER for the original cleanup actor. */
 		folio_lock(f->folio);
-		f->folio->swap = saved_swap;
+		f->memcomp_folio_set_swap(folio, saved_swap);
 		folio_unlock(f->folio);
 	}
 	KUNIT_ASSERT_TRUE(test, ret);

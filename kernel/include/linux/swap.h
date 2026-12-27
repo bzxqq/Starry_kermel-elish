@@ -354,6 +354,9 @@ struct vma_swap_readahead {
 
 /* linux/mm/workingset.c */
 void *workingset_eviction(struct address_space *mapping, struct page *page);
+#ifdef CONFIG_MEMCOMP
+void *workingset_memcomp_eviction(struct page *page, struct mem_cgroup *target_memcg);
+#endif
 void workingset_refault(struct page *page, void *shadow);
 void workingset_activation(struct page *page);
 

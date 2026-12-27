@@ -40,6 +40,7 @@ static inline vm_fault_t mc16_load(struct vm_fault *vmf, bool *locked)
 	unsigned int nr_pages = 1, fault_index = 0, i;
 	unsigned long start_addr = vmf->address, id_start = id;
 	struct folio *folio = NULL;
+	struct mem_cgroup *memcg = NULL;
 	struct mc16_user_read scope;
 	pte_t *install_pte;
 	vm_fault_t ret = 0;
@@ -69,7 +70,7 @@ static inline vm_fault_t mc16_load(struct vm_fault *vmf, bool *locked)
 
 	if (!userfaultfd_armed(vma) && vma_is_anonymous(vma) && vma->anon_vma) {
 		unsigned int encoded_pages, encoded_idx, order;
-		unsigned long base_addr, max_end, orders;
+		unsigned long base_addr, max_end;
 		pte_t *start_pte;
 		u32 base_id;
 
@@ -87,27 +88,23 @@ static inline vm_fault_t mc16_load(struct vm_fault *vmf, bool *locked)
 		    base_addr < vma->vm_start ||
 		    base_addr + ((unsigned long)encoded_pages << PAGE_SHIFT) > max_end)
 			goto fallback_single;
-		orders = thp_vma_allowable_orders(vma, vma->vm_flags,
-						  TVA_IN_PF | TVA_ENFORCE_SYSFS,
-						  BIT(PMD_ORDER) - 1);
-		orders = thp_vma_suitable_orders(vma, vmf->address, orders);
-		order = order_base_2(encoded_pages);
-		if (!(orders & BIT(order)))
+		if (!transparent_hugepage_enabled(vma) ||
+		    !IS_ALIGNED(base_addr, PAGE_SIZE << order))
 			goto fallback_single;
 		if (!memcomp_pte_map_lock(vma->vm_mm, vmf->pmd, vmf->address,
 					  &vmf->pte, &vmf->ptl))
 			goto out_put;
-		if (!pte_same(ptep_get(vmf->pte), vmf->orig_pte))
+		if (!pte_same(READ_ONCE(*(vmf->pte)), vmf->orig_pte))
 			goto out_unlock;
 		start_pte = vmf->pte - encoded_idx;
-		if (!pte_same(ptep_get(start_pte),
-			      pte_move_swp_offset(vmf->orig_pte, -(int)encoded_idx)) ||
+		if (!pte_same(READ_ONCE(*(start_pte)),
+			      memcomp_pte_move_offset(vmf->orig_pte, -(int)encoded_idx)) ||
 		    memcomp_pte_batch(start_pte, encoded_pages) != encoded_pages) {
-			pte_unmap_unlock(vmf->pte, vmf->ptl);
+			memcomp_pte_unmap_unlock(vmf->pte, vmf->ptl);
 			vmf->pte = NULL;
 			goto fallback_single;
 		}
-		pte_unmap_unlock(vmf->pte, vmf->ptl);
+		memcomp_pte_unmap_unlock(vmf->pte, vmf->ptl);
 		vmf->pte = NULL;
 		nr_pages = encoded_pages;
 		fault_index = encoded_idx;
@@ -158,7 +155,7 @@ alloc_failed:
 		err = -ENOMEM;
 	else
 #endif
-		err = mc16_user_charge(&refs[0], folio, vma->vm_mm, alloc_gfp);
+		err = mc16_user_charge(&refs[0], folio, vma->vm_mm, alloc_gfp, &memcg);
 	if (err) {
 		if (nr_pages > 1) {
 			folio_put(folio);
@@ -172,7 +169,7 @@ alloc_failed:
 	if (locked)
 		*locked = true;
 	__folio_set_swapbacked(folio);
-	folio->swap.val = 0;
+	memcomp_folio_clear_swap(folio);
 #ifdef CONFIG_MEMCOMP_KUNIT_TEST
 	if (READ_ONCE(mc16_fault_probe.task) == current && mc16_fault_probe.after_alloc)
 		mc16_fault_probe.after_alloc(vmf, mc16_fault_probe.data);
@@ -204,6 +201,8 @@ alloc_failed:
 			}
 			refs[fault_index] = (struct memcomp_ref) { };
 			refs[0] = fault_ref;
+			mem_cgroup_cancel_charge(&folio->page, memcg, true);
+			memcg = NULL;
 			folio_unlock(folio);
 			folio_put(folio);
 			folio = NULL;
@@ -220,9 +219,8 @@ alloc_failed:
 	mc16_user_read_start(&scope, folio);
 	/* A local highmem mapping covers one page, even for a large folio. */
 	for (i = 0, err = 0; i < nr_pages; i++) {
-		dst = kmap_local_folio(folio, i * PAGE_SIZE);
+		dst = memcomp_folio_address(folio, i * PAGE_SIZE);
 		err = mc16_load_page(&refs[i], dst);
-		kunmap_local(dst);
 		if (err)
 			break;
 	}
@@ -239,7 +237,6 @@ alloc_failed:
 	/* A new user folio was materialized; a later PTE race does not undo it. */
 	mc16_user_major(vma->vm_mm);
 	ret = VM_FAULT_MAJOR;
-	memcomp_arch_restore(id_start, folio);
 	__folio_mark_uptodate(folio);
 #ifdef CONFIG_MEMCOMP_KUNIT_TEST
 	if (READ_ONCE(mc16_fault_probe.task) == current && mc16_fault_probe.before_install)
@@ -249,17 +246,17 @@ alloc_failed:
 	if (!memcomp_pte_map_lock(vma->vm_mm, vmf->pmd, vmf->address,
 				  &vmf->pte, &vmf->ptl))
 		goto out_put;
-	if (!pte_same(ptep_get(vmf->pte), vmf->orig_pte))
+	if (!pte_same(READ_ONCE(*(vmf->pte)), vmf->orig_pte))
 		goto out_unlock;
 	install_pte = vmf->pte;
 	if (nr_pages > 1) {
 		install_pte -= fault_index;
-		if (!pte_same(ptep_get(install_pte),
-			      pte_move_swp_offset(vmf->orig_pte, -(int)fault_index)) ||
+		if (!pte_same(READ_ONCE(*(install_pte)),
+			      memcomp_pte_move_offset(vmf->orig_pte, -(int)fault_index)) ||
 		    memcomp_pte_batch(install_pte, nr_pages) != nr_pages)
 			goto out_unlock;
 		for (i = 0; i < nr_pages; i++) {
-			swp_entry_t cur = pte_to_swp_entry(ptep_get(install_pte + i));
+			swp_entry_t cur = pte_to_swp_entry(READ_ONCE(*(install_pte + i)));
 
 			if (!is_memcomp_entry(cur) || swp_offset(cur) != id_start + i)
 				goto out_unlock;
@@ -270,30 +267,34 @@ alloc_failed:
 	pte = mk_pte(folio_page(folio, 0), vma->vm_page_prot);
 	if (pte_swp_soft_dirty(vmf->orig_pte))
 		pte = pte_mksoft_dirty(pte);
-	if (pte_swp_uffd_wp(vmf->orig_pte))
-		pte = pte_mkuffd_wp(pte);
-	if ((vma->vm_flags & VM_WRITE) && !userfaultfd_pte_wp(vma, pte) &&
-	    !pte_needs_soft_dirty_wp(vma, pte)) {
-		pte = pte_mkwrite(pte, vma);
+	if (vma->vm_flags & VM_WRITE) {
+		pte = pte_mkwrite(pte);
 		if (vmf->flags & FAULT_FLAG_WRITE)
 			pte = pte_mkdirty(pte);
 	}
-	flush_icache_pages(vma, folio_page(folio, 0), nr_pages);
-	folio_add_new_anon_rmap(folio, vma, start_addr, RMAP_EXCLUSIVE);
-	folio_add_lru_vma(folio, vma);
+	if (nr_pages == 1)
+		page_add_new_anon_rmap(&folio->page, vma, start_addr, false);
+	else
+		for (i = 0; i < nr_pages; i++)
+			do_page_add_anon_rmap(folio_page(folio, i), vma,
+					     start_addr + i * PAGE_SIZE, RMAP_EXCLUSIVE);
+	mem_cgroup_commit_charge(&folio->page, memcg, false, nr_pages > 1);
+	lru_cache_add_active_or_unevictable(&folio->page, vma);
 	folio_ref_add(folio, nr_pages - 1);
 	if (nr_pages > 1) {
-		deferred_split_folio(folio, false);
-		set_ptes(vma->vm_mm, start_addr, install_pte, pte, nr_pages);
+		deferred_split_huge_page(&folio->page);
+		for (i = 0; i < nr_pages; i++)
+			set_pte_at(vma->vm_mm, start_addr + i * PAGE_SIZE,
+				   install_pte + i, __pte(pte_val(pte) + i * PAGE_SIZE));
 	} else {
 		set_pte_at(vma->vm_mm, vmf->address, vmf->pte, pte);
 	}
-	arch_do_swap_page_nr(vma->vm_mm, vma, start_addr, pte, pte, nr_pages);
-	update_mmu_cache_range(vmf, vma, start_addr, install_pte, nr_pages);
+	for (i = 0; i < nr_pages; i++)
+		update_mmu_cache(vma, start_addr + i * PAGE_SIZE, install_pte + i);
 	folio_unlock(folio);
 	if (locked)
 		*locked = false;
-	pte_unmap_unlock(vmf->pte, vmf->ptl);
+	memcomp_pte_unmap_unlock(vmf->pte, vmf->ptl);
 	vmf->pte = NULL;
 	/* Each committed PTE owns a folio ref and relinquishes its token owner. */
 	for (i = 0; i < nr_pages; i++)
@@ -301,7 +302,7 @@ alloc_failed:
 	return VM_FAULT_NOPAGE | ret;
 
 out_unlock:
-	pte_unmap_unlock(vmf->pte, vmf->ptl);
+	memcomp_pte_unmap_unlock(vmf->pte, vmf->ptl);
 	vmf->pte = NULL;
 out_put:
 	for (i = 0; i < max_pages; i++) {
@@ -309,6 +310,7 @@ out_put:
 			mc16_ref_put(&refs[i]);
 	}
 	if (folio) {
+		mem_cgroup_cancel_charge(&folio->page, memcg, nr_pages > 1);
 		if (folio_test_locked(folio))
 			folio_unlock(folio);
 		folio_put(folio);

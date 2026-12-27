@@ -8,7 +8,7 @@ struct mc16_zero_walk {
 	unsigned int converted;
 };
 
-static bool mc16_zero_convert_one(struct folio *folio,
+static bool mc16_zero_convert_one(struct page *page,
 				  struct vm_area_struct *vma,
 				  unsigned long address, void *arg)
 {
@@ -23,21 +23,21 @@ static bool mc16_zero_convert_one(struct folio *folio,
 	pmd = mm_find_pmd(mm, address);
 	if (!pmd || !memcomp_pte_map_lock(mm, pmd, address, &ptep, &ptl))
 		return true;
-	orig = ptep_get(ptep);
+	orig = READ_ONCE(*(ptep));
 	if (!is_swap_pte(orig) || pte_to_swp_entry(orig).val !=
 	    make_memcomp_entry(walk->ref.token).val) {
-		pte_unmap_unlock(ptep, ptl);
+		memcomp_pte_unmap_unlock(ptep, ptl);
 		return true;
 	}
 
 	/* Only the winning PTL transaction creates a logical zero owner. */
 	set_pte_at(mm, address, ptep,
-		   pte_move_swp_offset(orig, -(long)walk->ref.token));
+		   memcomp_pte_move_offset(orig, -(long)walk->ref.token));
 	mc16_zero_pte_init(1);
 	/* Transfer the removed PTE's existing ownership, without a new get. */
 	removed = walk->ref;
 	mc16_ref_put(&removed);
-	pte_unmap_unlock(ptep, ptl);
+	memcomp_pte_unmap_unlock(ptep, ptl);
 	walk->converted++;
 	return true;
 }
@@ -66,13 +66,13 @@ mc16_zero_convert_folio(struct folio *folio,
 	token = carrier->token;
 	if (!folio_test_locked(folio) || folio_test_large(folio) ||
 	    !folio_test_anon(folio) || folio_mapped(folio) ||
-	    folio_maybe_dma_pinned(folio) || !token || token > U32_MAX ||
+	    !token || token > U32_MAX ||
 	    carrier->ref.token != token ||
-	    !pages_identical(&folio->page, ZERO_PAGE(0)))
+	    !memcomp_pages_identical(&folio->page, ZERO_PAGE(0)))
 		return 0;
 	/* OWNER survives until release_folio; only matching PTEs consume refs. */
 	walk.ref = carrier->ref;
-	rmap_walk(folio, &rwc);
+	rmap_walk(&folio->page, &rwc);
 	return walk.converted;
 }
 #endif /* _MM_MEMCOMP_ZERO_CONVERT_H */

@@ -177,10 +177,11 @@ void memcomp_publish_cache_eviction(struct folio *folio, struct memcomp_ref *ref
 	mc16_publish_cache_eviction(folio, ref);
 }
 
-int memcomp_charge_folio(struct memcomp_ref *ref, struct folio *folio,
-			 struct mm_struct *mm, gfp_t gfp)
+int memcomp_try_charge_folio(struct memcomp_ref *ref, struct folio *folio,
+			     struct mm_struct *mm, gfp_t gfp,
+			     struct mem_cgroup **memcgp)
 {
-	return mc16_user_charge(ref, folio, mm, gfp);
+	return mc16_user_charge(ref, folio, mm, gfp, memcgp);
 }
 
 bool memcomp_load_folio_pin(unsigned long token, struct memcomp_ref *ref)

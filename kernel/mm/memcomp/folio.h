@@ -19,7 +19,7 @@ enum mc16_folio_state {
 static inline bool mc16_folio_geometry(struct folio *folio, u32 *token,
 				       unsigned int *nr)
 {
-	unsigned long value = swp_offset(folio->swap);
+	unsigned long value = swp_offset(memcomp_folio_swap(folio));
 
 	*nr = folio_nr_pages(folio);
 	if (!value || !*nr || *nr > MEMCOMP_MAX_COMPRESS_PAGES ||
@@ -122,12 +122,12 @@ static inline void mc16_invalidate_folio(struct folio *folio)
 	if (!folio_test_locked(folio) || !folio_memcomp_reserved(folio))
 		return;
 	if (!mc16_folio_geometry(folio, &token, &nr) || !mc16_get(token, &head)) {
-		folio->swap.val = 0;
+		memcomp_folio_clear_swap(folio);
 		return;
 	}
 	anon_vma = mc16_folio_take(folio, &head, nr, NULL);
 	mc16_folio_detach(folio, &head, nr);
-	folio->swap.val = 0;
+	memcomp_folio_clear_swap(folio);
 	if (anon_vma)
 		put_anon_vma(anon_vma);
 }
@@ -149,18 +149,18 @@ mc16_release_folio_reclaim(struct folio *folio, struct mem_cgroup *target_memcg)
 
 	if (!folio_test_locked(folio) || !folio_memcomp_reserved(folio))
 		return false;
-	if (!swp_offset(folio->swap)) {
+	if (!swp_offset(memcomp_folio_swap(folio))) {
 		/* Token0 transport owns no slot, record or zero ledger. */
 		if (folio_test_large(folio) || folio_test_anon(folio) ||
 		    folio_mapped(folio) || folio_mapping(folio) ||
 		    !folio_ref_freeze(folio, 1))
 			return false;
-		folio->swap.val = 0;
+		memcomp_folio_clear_swap(folio);
 		return true;
 	}
 	if (!mc16_folio_geometry(folio, &token, &nr) ||
 	    folio_mapped(folio) || folio_mapping(folio) ||
-	    folio_test_lru(folio) || folio_maybe_dma_pinned(folio))
+	    folio_test_lru(folio))
 		return false;
 	for (i = 0; i < nr; i++) {
 		if (!mc16_get(token + i, &refs[i]))
@@ -227,7 +227,7 @@ mc16_release_folio_reclaim(struct folio *folio, struct mem_cgroup *target_memcg)
 		mc16_ref_put(&refs[i]);
 	if (anon_vma)
 		put_anon_vma(anon_vma);
-	folio->swap.val = 0;
+	memcomp_folio_clear_swap(folio);
 	return true;
 fail:
 	for (i = 0; i < held; i++) {
@@ -284,17 +284,18 @@ struct mc16_folio_restore {
 	bool count_only;
 };
 
-static bool mc16_folio_restore_one(struct folio *folio,
+static bool mc16_folio_restore_one(struct page *page,
 				   struct vm_area_struct *vma,
 				   unsigned long address, void *arg)
 {
 	struct mc16_folio_restore *walk = arg;
+	struct folio *folio = page_folio(page);
 	struct mm_struct *mm = vma->vm_mm;
 	unsigned int nr = folio_nr_pages(folio), index = 0;
 
 	if (nr > 1) {
 		pgoff_t page_index = linear_page_index(vma, address);
-		pgoff_t first = folio_pgoff(folio);
+		pgoff_t first = folio->page.index;
 
 		if (page_index < first || page_index - first >= nr)
 			return true;
@@ -309,7 +310,7 @@ static bool mc16_folio_restore_one(struct folio *folio,
 
 		if (!pmd || !memcomp_pte_map_lock(mm, pmd, address, &ptep, &ptl))
 			continue;
-		orig = ptep_get(ptep);
+		orig = READ_ONCE(*(ptep));
 		if (!is_swap_pte(orig) || pte_to_swp_entry(orig).val !=
 		    make_memcomp_entry(token).val)
 			goto out_pte;
@@ -323,14 +324,14 @@ static bool mc16_folio_restore_one(struct folio *folio,
 		folio_get(folio);
 		memcomp_map_resident(vma, address, ptep, orig, folio,
 				     folio_page(folio, index), false);
-		pte_unmap_unlock(ptep, ptl);
+		memcomp_pte_unmap_unlock(ptep, ptl);
 		/* The folio_get now belongs to the new PTE; retire lookup + token. */
 		mc16_ref_put_count(&removed, 2);
 		memcomp_debug_inc(&memcomp_restore_ptes);
 		walk->found++;
 		continue;
 out_pte:
-		pte_unmap_unlock(ptep, ptl);
+		memcomp_pte_unmap_unlock(ptep, ptl);
 	}
 	return true;
 }
@@ -345,10 +346,10 @@ mc16_folio_restore_span(struct folio *folio, u32 token, bool count_only)
 	};
 	u64 start = memcomp_debug_clock();
 
-	rmap_walk(folio, &rwc);
+	rmap_walk(&folio->page, &rwc);
 	if (!count_only) {
 		if (folio_test_large(folio))
-			deferred_split_folio_remapped(folio);
+			deferred_split_huge_page(&folio->page);
 		memcomp_debug_elapsed(start, &memcomp_restore_ns, &memcomp_restore_max_ns);
 	}
 	return walk.found;
@@ -367,7 +368,7 @@ static inline void mc16_rollback_folio(struct folio *folio)
 	if (!folio_test_locked(folio) || !folio_memcomp_reserved(folio))
 		return;
 	if (!mc16_folio_geometry(folio, &token, &nr) || !mc16_get(token, &head)) {
-		folio->swap.val = 0;
+		memcomp_folio_clear_swap(folio);
 		return;
 	}
 	anon_vma = mc16_folio_take(folio, &head, nr, &incompressible);
@@ -397,7 +398,7 @@ static inline void mc16_rollback_folio(struct folio *folio)
 		folio_set_incompressible(folio, hash);
 		memcomp_debug_add(nr, &memcomp_incompressible_marked_pages);
 	} else {
-		folio->swap.val = 0;
+		memcomp_folio_clear_swap(folio);
 	}
 	if (anon_vma)
 		put_anon_vma(anon_vma);
@@ -428,7 +429,7 @@ static inline bool mc16_reserve_folio(struct folio *folio)
 			put_anon_vma(anon_vma);
 		return false;
 	}
-	folio->swap = make_memcomp_entry(token);
+	memcomp_folio_set_swap(folio, make_memcomp_entry(token));
 	return true;
 }
 #endif /* _MM_MEMCOMP_FOLIO_H */

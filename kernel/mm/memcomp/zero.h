@@ -5,7 +5,7 @@
 #include <linux/compiler.h>
 #include <linux/limits.h>
 #include <asm/page.h>
-#include <linux/minmax.h>
+#include <linux/kernel.h>
 #include <linux/percpu.h>
 #include <linux/string.h>
 

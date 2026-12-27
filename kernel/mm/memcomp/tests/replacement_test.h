@@ -295,7 +295,7 @@ static void mc16_rct_replace(struct kunit *test, unsigned int order)
 		KUNIT_EXPECT_EQ(test, refcount_read(&f->guards[i].slot->refs), 2U);
 	}
 	KUNIT_ASSERT_TRUE(test, mc16_sct_reserve(f));
-	token = swp_offset(f->folio->swap);
+	token = swp_offset(f->memcomp_folio_swap(folio));
 	KUNIT_EXPECT_NE(test, token, old_tokens[0]);
 	KUNIT_EXPECT_EQ(test, folio_ref_count(f->folio), 1 + f->nr);
 	KUNIT_EXPECT_EQ(test, atomic64_read(&memcomp_pending_pages),

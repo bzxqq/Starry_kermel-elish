@@ -11,12 +11,11 @@ static inline bool mc16_folio_zero_hint(struct folio *folio)
 {
 	unsigned int i;
 
-	VM_WARN_ON_ONCE_FOLIO(!folio_test_locked(folio), folio);
+	VM_WARN_ON_ONCE_PAGE(!folio_test_locked(folio), &folio->page);
 	for (i = 0; i < folio_nr_pages(folio); i++) {
-		void *src = kmap_local_folio(folio, i * PAGE_SIZE);
+		void *src = memcomp_folio_address(folio, i * PAGE_SIZE);
 		bool zero = !memchr_inv(src, 0, PAGE_SIZE);
 
-		kunmap_local(src);
 		if (!zero)
 			return false;
 	}

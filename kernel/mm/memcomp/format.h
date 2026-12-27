@@ -4,8 +4,8 @@
 
 #include <linux/bits.h>
 #include <linux/build_bug.h>
+#include <linux/kernel.h>
 #include <linux/limits.h>
-#include <linux/minmax.h>
 #include <linux/refcount.h>
 #include <linux/stddef.h>
 #include <linux/swap.h>

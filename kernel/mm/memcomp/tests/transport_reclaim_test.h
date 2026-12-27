@@ -93,7 +93,7 @@ static int mc16_tr_alloc(struct mc16_tr *f, bool transport)
 		if (ret)
 			return ret;
 	} else {
-		nr = get_swap_pages(2, f->swap, 0);
+		nr = get_swap_pages(2, f->swap, 1);
 		for (i = 0; i < nr; i++)
 			f->reserved[i] = true;
 		if (nr != 2)

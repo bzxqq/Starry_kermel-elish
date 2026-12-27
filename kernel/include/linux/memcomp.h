@@ -50,8 +50,9 @@ bool memcomp_mincore(unsigned long token);
 bool memcomp_release_folio_reclaim(struct folio *folio,
 				   struct mem_cgroup *target_memcg);
 void memcomp_publish_cache_eviction(struct folio *folio, struct memcomp_ref *ref);
-int memcomp_charge_folio(struct memcomp_ref *ref, struct folio *folio,
-			 struct mm_struct *mm, gfp_t gfp);
+int memcomp_try_charge_folio(struct memcomp_ref *ref, struct folio *folio,
+			     struct mm_struct *mm, gfp_t gfp,
+			     struct mem_cgroup **memcgp);
 #ifdef CONFIG_MEMCOMP_DEBUG_STATS
 void memcomp_count_initial_compress(void);
 void memcomp_count_normal_swap_fallback(void);

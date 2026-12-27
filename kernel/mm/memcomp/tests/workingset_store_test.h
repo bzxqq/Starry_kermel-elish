@@ -241,7 +241,7 @@ static void mc16_ws_expect_exit(struct kunit *test, struct mc16_ws_test *p)
 	KUNIT_EXPECT_TRUE(test, p->token_locks_free);
 	KUNIT_EXPECT_EQ(test, p->source_refs, 0);
 	KUNIT_EXPECT_TRUE(test, xa_is_value(p->shadow));
-	KUNIT_EXPECT_EQ(test, f->folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(folio).val, 0UL);
 	for (i = 0; i < f->nr; i++) {
 		KUNIT_EXPECT_EQ(test, mc16_ws_word(&f->guards[i]),
 				(u64)(unsigned long)p->shadow);

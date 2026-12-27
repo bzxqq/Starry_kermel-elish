@@ -76,8 +76,8 @@ mc16_load_resident(struct vm_fault *vmf, struct memcomp_ref *ref, bool *handled)
 	if (!memcomp_pte_map_lock(vma->vm_mm, vmf->pmd, vmf->address,
 				  &vmf->pte, &vmf->ptl))
 		goto out_put_folio;
-	if (!pte_same(ptep_get(vmf->pte), vmf->orig_pte)) {
-		pte_unmap_unlock(vmf->pte, vmf->ptl);
+	if (!pte_same(READ_ONCE(*(vmf->pte)), vmf->orig_pte)) {
+		memcomp_pte_unmap_unlock(vmf->pte, vmf->ptl);
 		vmf->pte = NULL;
 		goto out_put_folio;
 	}
@@ -85,7 +85,7 @@ mc16_load_resident(struct vm_fault *vmf, struct memcomp_ref *ref, bool *handled)
 				 folio, folio_page(folio, page_idx),
 				 vmf->flags & FAULT_FLAG_WRITE))
 		vmf->flags &= ~FAULT_FLAG_WRITE;
-	pte_unmap_unlock(vmf->pte, vmf->ptl);
+	memcomp_pte_unmap_unlock(vmf->pte, vmf->ptl);
 	vmf->pte = NULL;
 	folio_unlock(folio);
 	/* This folio_get is now the PTE's; lookup + old PTE leave together. */

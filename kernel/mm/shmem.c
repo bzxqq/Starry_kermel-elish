@@ -85,6 +85,9 @@ static struct vfsmount *shm_mnt;
 #include <linux/pgtable.h>
 
 #include "internal.h"
+#ifdef CONFIG_MEMCOMP
+#include "memcomp/page.h"
+#endif
 
 #ifdef CONFIG_MEMFD_ASHMEM_SHIM
 #include "memfd-ashmem-shim.h"
@@ -1725,19 +1728,18 @@ static int shmem_swapin_page(struct inode *inode, pgoff_t index,
 		__SetPageSwapBacked(page);
 
 		if (token) {
-			error = memcomp_charge_folio(&ref, page_folio(page),
-						     charge_mm, gfp & GFP_RECLAIM_MASK);
+			error = memcomp_try_charge_folio(&ref, page_folio(page),
+						 charge_mm, gfp & GFP_RECLAIM_MASK,
+						 &memcg);
 		} else {
 			error = mem_cgroup_try_charge_delay(page, charge_mm,
 						    gfp & GFP_RECLAIM_MASK, &memcg, false);
-			if (!error)
-				mem_cgroup_commit_charge(page, memcg, false, false);
 		}
 		if (error)
 			goto memcomp_free;
 		if (!shmem_confirm_swap(mapping, index, swap)) {
 			error = -EEXIST;
-			goto memcomp_free;
+			goto memcomp_cancel;
 		}
 
 		error = token ? memcomp_load_folio(&ref, page_folio(page)) :
@@ -1746,13 +1748,14 @@ static int shmem_swapin_page(struct inode *inode, pgoff_t index,
 			if (error == -EAGAIN ||
 			    !shmem_confirm_swap(mapping, index, swap))
 				error = -EEXIST;
-			goto memcomp_free;
+			goto memcomp_cancel;
 		}
 
 		error = shmem_add_to_page_cache(page, mapping, index,
 					       swp_to_radix_entry(swap));
 		if (error)
-			goto memcomp_free;
+			goto memcomp_cancel;
+		mem_cgroup_commit_charge(page, memcg, false, false);
 
 		spin_lock_irq(&info->lock);
 		info->swapped--;
@@ -1775,6 +1778,8 @@ static int shmem_swapin_page(struct inode *inode, pgoff_t index,
 		*pagep = page;
 		return 0;
 
+memcomp_cancel:
+		mem_cgroup_cancel_charge(page, memcg, false);
 memcomp_free:
 		unlock_page(page);
 		put_page(page);

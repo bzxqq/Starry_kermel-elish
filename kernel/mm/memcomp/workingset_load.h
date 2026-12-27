@@ -10,10 +10,11 @@
  * Charge may reclaim: callers retain no record pointer or T/PTL/XA lock.
  */
 static inline int mc16_user_charge(struct memcomp_ref *ref, struct folio *folio,
-				   struct mm_struct *mm, gfp_t gfp)
+				   struct mm_struct *mm, gfp_t gfp,
+				   struct mem_cgroup **memcgp)
 {
-	return mem_cgroup_memcomp_charge(folio, mm, gfp,
-					 ref->cluster->key->owner_id);
+	return mem_cgroup_try_charge_memcomp(&folio->page, mm, gfp,
+					    ref->cluster->key->owner_id, memcgp);
 }
 
 /*
@@ -59,13 +60,12 @@ static inline int mc16_user_refault(struct memcomp_ref *refs, unsigned int nr,
 		mutex_unlock(memcomp_lock_of(refs[i].token));
 	}
 	if (shadow)
-		workingset_refault(folio, (void *)shadow);
+		workingset_refault(&folio->page, (void *)shadow);
 	return 0;
 }
 
 struct mc16_user_read {
 	unsigned long pflags;
-	bool in_thrashing;
 	bool workingset;
 };
 
@@ -74,19 +74,21 @@ static inline void mc16_user_read_start(struct mc16_user_read *scope,
 {
 	scope->workingset = folio_test_workingset(folio);
 	if (scope->workingset) {
-		delayacct_thrashing_start(&scope->in_thrashing);
+		delayacct_thrashing_start();
 		psi_memstall_enter(&scope->pflags);
 	}
-	delayacct_swapin_start();
+	delayacct_set_flag(DELAYACCT_PF_SWAPIN);
+	delayacct_blkio_start();
 }
 
 static inline void mc16_user_read_end(struct mc16_user_read *scope)
 {
 	if (scope->workingset) {
-		delayacct_thrashing_end(&scope->in_thrashing);
+		delayacct_thrashing_end();
 		psi_memstall_leave(&scope->pflags);
 	}
-	delayacct_swapin_end();
+	delayacct_blkio_end(current);
+	delayacct_clear_flag(DELAYACCT_PF_SWAPIN);
 }
 
 static inline void mc16_user_major(struct mm_struct *mm)

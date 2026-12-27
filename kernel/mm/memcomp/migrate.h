@@ -75,10 +75,10 @@ static inline int mc16_migrate_folio(struct folio *dst, struct folio *src)
 	if (!folio_test_anon(src) || !folio_test_swapbacked(src) ||
 	    folio_mapping(src) || folio_test_swapcache(src))
 		return 0;
-	swap = src->swap;
+	swap = memcomp_folio_swap(src);
 	if (!folio_memcomp_reserved(src)) {
 		if (folio_test_incompressible(src))
-			dst->swap = swap;
+			memcomp_folio_set_swap(dst, swap);
 		return 0;
 	}
 	token = swp_offset(swap);
@@ -106,7 +106,7 @@ static inline int mc16_migrate_folio(struct folio *dst, struct folio *src)
 		}
 		goto out;
 	}
-	dst->swap = swap;
+	memcomp_folio_set_swap(dst, swap);
 	ret = 1;
 out:
 	for (i = 0; i < nr_pages; i++) {
@@ -134,7 +134,7 @@ mc16_migrate_folio_rollback(struct folio *dst, struct folio *src)
 		return;
 	if (!folio_memcomp_reserved(dst))
 		return;
-	token = swp_offset(dst->swap);
+	token = swp_offset(memcomp_folio_swap(dst));
 	if (!token || !nr_pages || nr_pages > MEMCOMP_MAX_COMPRESS_PAGES ||
 	    token > U32_MAX - (nr_pages - 1))
 		goto clear;
@@ -150,6 +150,6 @@ mc16_migrate_folio_rollback(struct folio *dst, struct folio *src)
 			mc16_ref_put(&refs[i]);
 	}
 clear:
-	dst->swap.val = 0;
+	memcomp_folio_clear_swap(dst);
 }
 #endif /* _MM_MEMCOMP_MIGRATE_H */

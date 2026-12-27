@@ -89,7 +89,7 @@ static void mc16_flt_cleanup(void *data)
 	if (f->folio) {
 		folio_lock(f->folio);
 		mc16_invalidate_folio(f->folio);
-		f->folio->swap.val = 0;
+		f->memcomp_folio_clear_swap(folio);
 		folio_unlock(f->folio);
 	}
 	for (i = 0; i < ARRAY_SIZE(f->guards); i++) {
@@ -265,7 +265,7 @@ static bool mc16_flt_release(struct folio *folio)
 
 static int mc16_flt_hold(struct mc16_flt *f)
 {
-	unsigned long token = swp_offset(f->folio->swap);
+	unsigned long token = swp_offset(f->memcomp_folio_swap(folio));
 	unsigned int i;
 
 	for (i = 0; i < f->nr; i++) {
@@ -336,7 +336,7 @@ static int mc16_flt_escape(struct mc16_flt *f, unsigned int i)
 	old = ptep_get(ptep);
 	if (!pte_present(old) || pte_special(old) ||
 	    pte_page(old) != folio_page(f->folio, i) ||
-	    !mc16_get(swp_offset(f->folio->swap) + i, &pte_ref))
+	    !mc16_get(swp_offset(f->memcomp_folio_swap(folio)) + i, &pte_ref))
 		goto out_pte;
 	entry = swp_entry_to_pte(make_memcomp_entry(pte_ref.token));
 	entry = pte_swp_mkexclusive(pte_swp_mkuffd_wp(pte_swp_mksoft_dirty(entry)));
@@ -360,7 +360,7 @@ out:
 static unsigned int mc16_flt_wrong_token(struct mc16_flt *f)
 {
 	struct mc16_folio_restore walk = {
-		.token = swp_offset(f->folio->swap) + f->nr,
+		.token = swp_offset(f->memcomp_folio_swap(folio)) + f->nr,
 	};
 	struct vm_area_struct *vma;
 
@@ -431,11 +431,11 @@ static void memcomp_test_folio_reserve(struct kunit *test)
 	KUNIT_ASSERT_NOT_NULL(test, f);
 	KUNIT_EXPECT_FALSE(test, mc16_reserve_folio(f->folio)); /* Unlocked. */
 	KUNIT_ASSERT_TRUE(test, mc16_flt_reserve(f));
-	token = swp_offset(f->folio->swap);
+	token = swp_offset(f->memcomp_folio_swap(folio));
 	KUNIT_ASSERT_TRUE(test, mc16_get(token, &probe));
 	refs = refcount_read(&probe.slot->refs);
 	KUNIT_EXPECT_TRUE(test, mc16_flt_reserve(f));
-	KUNIT_EXPECT_EQ(test, swp_offset(f->folio->swap), token);
+	KUNIT_EXPECT_EQ(test, swp_offset(f->memcomp_folio_swap(folio)), token);
 	KUNIT_EXPECT_EQ(test, refcount_read(&probe.slot->refs), refs);
 	mc16_ref_put(&probe);
 	/* No PTE or test guard escaped: rollback must retire the whole span. */
@@ -444,14 +444,14 @@ static void memcomp_test_folio_reserve(struct kunit *test)
 	if (probe.slot)
 		mc16_ref_put(&probe);
 	KUNIT_EXPECT_FALSE(test, found);
-	KUNIT_EXPECT_EQ(test, f->folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(folio).val, 0UL);
 	KUNIT_ASSERT_TRUE(test, mc16_flt_reserve(f));
 	KUNIT_ASSERT_EQ(test, mc16_flt_hold(f), 0);
 	KUNIT_ASSERT_EQ(test, mc16_flt_commit(f, 0), 0);
 	token = f->guards[0].token;
 	/* A stored OWNER is rolled back before a fresh reservation is published. */
 	KUNIT_EXPECT_TRUE(test, mc16_flt_reserve(f));
-	KUNIT_EXPECT_NE(test, swp_offset(f->folio->swap), token);
+	KUNIT_EXPECT_NE(test, swp_offset(f->memcomp_folio_swap(folio)), token);
 	KUNIT_EXPECT_FALSE(test, mc16_flt_flags(&f->guards[0], false) & MC16_F_OWNER);
 	mc16_flt_expect_load(f, 0);
 	mc16_flt_drop(f, true);
@@ -470,7 +470,7 @@ static void memcomp_test_folio_reserve_failure(struct kunit *test)
 	reserved = mc16_flt_reserve(f);
 	f->base->probe.fail_at = 0;
 	KUNIT_EXPECT_FALSE(test, reserved);
-	KUNIT_EXPECT_EQ(test, f->folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(folio).val, 0UL);
 	KUNIT_EXPECT_EQ(test, atomic_read(&f->anon_vma->refcount), pins);
 	KUNIT_EXPECT_EQ(test, folio_ref_count(f->folio), refs);
 	KUNIT_ASSERT_TRUE(test, mc16_flt_reserve(f));
@@ -523,7 +523,7 @@ static void memcomp_test_folio_partial_rollback(struct kunit *test)
 	/* Model a batch failure after the head has committed, before sibling 1. */
 	KUNIT_ASSERT_EQ(test, mc16_flt_commit(f, 0), 0);
 	mc16_flt_drop(f, true);
-	KUNIT_EXPECT_EQ(test, f->folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(folio).val, 0UL);
 	for (i = 0; i < f->nr; i++) {
 		mc16_flt_expect_present(f, i, f->addr + i * PAGE_SIZE);
 		KUNIT_EXPECT_EQ(test, refcount_read(&f->guards[i].slot->refs), 1U);
@@ -550,7 +550,7 @@ static void memcomp_test_folio_partial_invalidate(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, mc16_flt_release(f->folio)); /* Mixed span. */
 	mc16_flt_drop(f, false);
 	KUNIT_EXPECT_EQ(test, atomic_read(&f->anon_vma->refcount), pins);
-	KUNIT_EXPECT_EQ(test, f->folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(folio).val, 0UL);
 	for (i = 0; i < f->nr; i++) {
 		KUNIT_EXPECT_EQ(test, refcount_read(&f->guards[i].slot->refs), 1U);
 		KUNIT_EXPECT_FALSE(test, mc16_flt_flags(&f->guards[i], false) & MC16_F_OWNER);
@@ -579,7 +579,7 @@ static void memcomp_test_folio_release(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, released); /* Extra ref prevents freeze(1). */
 	KUNIT_EXPECT_FALSE(test, mc16_release_folio(f->folio)); /* Unlocked. */
 	KUNIT_EXPECT_TRUE(test, mc16_flt_release(f->folio));
-	KUNIT_EXPECT_EQ(test, f->folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(folio).val, 0UL);
 	KUNIT_EXPECT_EQ(test, folio_ref_count(f->folio), 1);
 	KUNIT_EXPECT_EQ(test, refcount_read(&f->guards[0].slot->refs), 1U);
 	mc16_flt_expect_load(f, 0);
@@ -609,9 +609,9 @@ static void memcomp_test_folio_transport(struct kunit *test)
 	f->base->large->swap = make_memcomp_entry(0);
 	KUNIT_EXPECT_FALSE(test, mc16_flt_release(f->base->large));
 	f->base->large->swap.val = 0;
-	f->folio->swap = make_memcomp_entry(0);
+	f->memcomp_folio_set_swap(folio, make_memcomp_entry(0));
 	KUNIT_EXPECT_FALSE(test, mc16_flt_release(f->folio)); /* Real anon mapping. */
-	f->folio->swap.val = 0;
+	f->memcomp_folio_clear_swap(folio);
 	KUNIT_EXPECT_TRUE(test, mc16_flt_release(transport));
 	KUNIT_EXPECT_EQ(test, transport->swap.val, 0UL);
 	KUNIT_EXPECT_EQ(test, folio_ref_count(transport), 1);
@@ -695,7 +695,7 @@ static void memcomp_test_folio_missed_rmap(struct kunit *test)
 	KUNIT_ASSERT_EQ(test, mc16_flt_move(f, false), 0);
 	orig = mc16_flt_read(f, f->addr + 2 * PAGE_SIZE);
 	mc16_flt_drop(f, true); /* Bounded walks miss the modeled MOVE destination. */
-	KUNIT_EXPECT_EQ(test, f->folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(folio).val, 0UL);
 	KUNIT_EXPECT_TRUE(test, pte_same(mc16_flt_read(f, f->addr + 2 * PAGE_SIZE), orig));
 	KUNIT_EXPECT_EQ(test, refcount_read(&f->guards[0].slot->refs), 2U);
 	KUNIT_EXPECT_FALSE(test, mc16_flt_flags(&f->guards[0], false) & MC16_F_OWNER);
@@ -733,7 +733,7 @@ static void mc16_flt_bad_release(struct kunit *test, unsigned int bad)
 		KUNIT_ASSERT_EQ(test, mc16_flt_zap(f, f->addr + i * PAGE_SIZE), 0);
 		KUNIT_ASSERT_EQ(test, mc16_flt_commit(f, i), 0);
 	}
-	swap = f->folio->swap.val;
+	swap = f->memcomp_folio_swap(folio).val;
 	pins = atomic_read(&f->anon_vma->refcount);
 	mutex_lock(memcomp_lock_of(f->guards[bad].token));
 	mc16_view_locked(&f->guards[bad], &view);
@@ -746,7 +746,7 @@ static void mc16_flt_bad_release(struct kunit *test, unsigned int bad)
 	*view.length = length;
 	mutex_unlock(memcomp_lock_of(f->guards[bad].token));
 	KUNIT_EXPECT_FALSE(test, released);
-	KUNIT_EXPECT_EQ(test, f->folio->swap.val, swap);
+	KUNIT_EXPECT_EQ(test, f->memcomp_folio_swap(folio).val, swap);
 	KUNIT_EXPECT_EQ(test, folio_ref_count(f->folio), 1);
 	KUNIT_EXPECT_EQ(test, atomic_read(&f->anon_vma->refcount), pins);
 	KUNIT_EXPECT_TRUE(test, mc16_flt_flags(&f->guards[0], false) & MC16_F_OWNER);

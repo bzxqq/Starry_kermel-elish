@@ -5,7 +5,7 @@
 #include <linux/highmem.h>
 
 /*
- * Include after load.h and zero.h, with memcomp_arch_restore() available.
+ * Include after load.h and zero.h.
  * load.h must touch MC16_F_REFERENCED in its existing T critical section.
  * These adapters do not publish PTEs or replace page-cache xarray entries.
  */
@@ -86,14 +86,12 @@ static inline int mc16_cache_load(struct memcomp_ref *ref, struct folio *folio)
 	if (ret)
 		return ret;
 	mc16_user_read_start(&scope, folio);
-	dst = kmap_local_folio(folio, 0);
+	dst = memcomp_folio_address(folio, 0);
 	ret = mc16_load_page(ref, dst);
-	kunmap_local(dst);
 	mc16_user_read_end(&scope);
 	if (!ret) {
 		__folio_mark_uptodate(folio);
 		flush_dcache_folio(folio);
-		memcomp_arch_restore(ref->token, folio);
 	}
 	return ret;
 }
@@ -123,7 +121,6 @@ static inline int mc16_cache_load_zero(struct folio *folio)
 	clear_highpage(folio_page(folio, 0));
 	__folio_mark_uptodate(folio);
 	flush_dcache_folio(folio);
-	memcomp_arch_restore(0, folio);
 	return 0;
 }
 #endif /* _MM_MEMCOMP_CONSUMERS_H */

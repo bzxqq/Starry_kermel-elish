@@ -50,7 +50,6 @@ static inline void mc16_ref_release(struct memcomp_ref *ref)
 		return;
 	/* L removal finishes before X can remove the last cluster live slot. */
 	mc16_fifo_transition(ref, state, MC16_EMPTY);
-	arch_swap_invalidate_page(SWP_MEMCOMP, ref->token);
 	mc16_account_state(ref, false);
 	if (state == MC16_PENDING)
 		memcomp_debug_dec(&memcomp_pending_pages);

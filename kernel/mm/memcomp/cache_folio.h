@@ -37,24 +37,23 @@ static inline bool mc16_store_cache_folio(struct folio *folio,
 	if (!token || !folio || !folio_test_locked(folio) ||
 	    folio_test_large(folio) || folio_mapped(folio) ||
 	    folio_test_mlocked(folio) || folio_test_writeback(folio) ||
-	    folio_maybe_dma_pinned(folio))
+	    memcomp_folio_referenced(folio, 2))
 		goto fail_eligibility;
 	if (!memcomp_is_enabled())
 		goto fail_payload;
 	/* The arch predicate includes tags, unlike a byte-only zero scan. */
-	if (pages_identical(&folio->page, ZERO_PAGE(0))) {
+	if (memcomp_pages_identical(&folio->page, ZERO_PAGE(0))) {
 		*token = 0;
 		goto success;
 	}
-	src = kmap_local_folio(folio, 0);
+	src = memcomp_folio_address(folio, 0);
 	ret = mc16_cache_store_prepared(src, folio, &initial);
-	kunmap_local(src);
 	if (ret)
 		goto fail_payload;
 	/* The arch hook keys metadata off page_swap_entry(). */
-	folio->swap = make_memcomp_entry(initial.token);
+	memcomp_folio_set_swap(folio, make_memcomp_entry(initial.token));
 	ret = mc16_cache_folio_arch_prepare(folio);
-	folio->swap.val = 0;
+	memcomp_folio_clear_swap(folio);
 	if (ret) {
 		mc16_ref_put(&initial);
 		goto fail_arch;
@@ -90,7 +89,7 @@ mc16_publish_cache_eviction(struct folio *folio, struct memcomp_ref *ref)
 	void *shadow;
 	bool prepared;
 
-	VM_WARN_ON_ONCE_FOLIO(!folio_test_locked(folio), folio);
+	VM_WARN_ON_ONCE_PAGE(!folio_test_locked(folio), &folio->page);
 	mutex_lock(memcomp_lock_of(ref->token));
 	prepared = *mc16_shadow_ptr(ref) == MC16_SHADOW_PUBLISHING;
 	mutex_unlock(memcomp_lock_of(ref->token));

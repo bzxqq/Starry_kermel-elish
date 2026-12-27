@@ -18,12 +18,13 @@ static inline vm_fault_t mc16_load_zero(struct vm_fault *vmf, bool *locked)
 {
 	struct vm_area_struct *vma = vmf->vma;
 	struct folio *folio;
+	struct mem_cgroup *memcg;
 	vm_fault_t ret;
 	pte_t pte;
 
 	if (locked)
 		*locked = false;
-	ret = vmf_anon_prepare(vmf);
+	ret = anon_vma_prepare(vma) ? VM_FAULT_OOM : 0;
 	if (ret)
 		return ret;
 #ifdef CONFIG_MEMCOMP_KUNIT_TEST
@@ -41,19 +42,20 @@ static inline vm_fault_t mc16_load_zero(struct vm_fault *vmf, bool *locked)
 		return VM_FAULT_OOM;
 	}
 #endif
-	if (mem_cgroup_charge(folio, vma->vm_mm, GFP_HIGHUSER_MOVABLE)) {
+	if (mem_cgroup_try_charge(&folio->page, vma->vm_mm, GFP_HIGHUSER_MOVABLE,
+				  &memcg, false)) {
 		folio_put(folio);
 		return VM_FAULT_OOM;
 	}
 	__folio_set_locked(folio);
 	__folio_set_swapbacked(folio);
-	folio->swap.val = 0;
+	memcomp_folio_clear_swap(folio);
 	__folio_mark_uptodate(folio);
 	if (!memcomp_pte_map_lock(vma->vm_mm, vmf->pmd, vmf->address,
 				  &vmf->pte, &vmf->ptl))
 		goto out_free;
-	if (!pte_same(ptep_get(vmf->pte), vmf->orig_pte)) {
-		pte_unmap_unlock(vmf->pte, vmf->ptl);
+	if (!pte_same(READ_ONCE(*(vmf->pte)), vmf->orig_pte)) {
+		memcomp_pte_unmap_unlock(vmf->pte, vmf->ptl);
 		vmf->pte = NULL;
 		goto out_free;
 	}
@@ -61,29 +63,28 @@ static inline vm_fault_t mc16_load_zero(struct vm_fault *vmf, bool *locked)
 	pte = mk_pte(&folio->page, vma->vm_page_prot);
 	if (pte_swp_soft_dirty(vmf->orig_pte))
 		pte = pte_mksoft_dirty(pte);
-	if (pte_swp_uffd_wp(vmf->orig_pte))
-		pte = pte_mkuffd_wp(pte);
-	if ((vma->vm_flags & VM_WRITE) && !userfaultfd_pte_wp(vma, pte) &&
-	    !pte_needs_soft_dirty_wp(vma, pte)) {
-		pte = pte_mkwrite(pte, vma);
+	if (vma->vm_flags & VM_WRITE) {
+		pte = pte_mkwrite(pte);
 		if (vmf->flags & FAULT_FLAG_WRITE)
 			pte = pte_mkdirty(pte);
 	}
-	flush_icache_pages(vma, &folio->page, 1);
-	folio_add_new_anon_rmap(folio, vma, vmf->address, RMAP_EXCLUSIVE);
-	folio_add_lru_vma(folio, vma);
+	page_add_new_anon_rmap(&folio->page, vma, vmf->address, false);
+	mem_cgroup_commit_charge(&folio->page, memcg, false, false);
+	lru_cache_add_active_or_unevictable(&folio->page, vma);
 	set_pte_at(vma->vm_mm, vmf->address, vmf->pte, pte);
 	add_mm_counter(vma->vm_mm, MM_SWAPENTS, -1);
 	add_mm_counter(vma->vm_mm, MM_ANONPAGES, 1);
 	mc16_zero_pte_put(1);
-	arch_do_swap_page_nr(vma->vm_mm, vma, vmf->address, pte, pte, 1);
-	update_mmu_cache_range(vmf, vma, vmf->address, vmf->pte, 1);
+	arch_do_swap_page(vma->vm_mm, vma, vmf->address, pte, vmf->orig_pte);
+
+	update_mmu_cache(vma, vmf->address, vmf->pte);
 	folio_unlock(folio);
-	pte_unmap_unlock(vmf->pte, vmf->ptl);
+	memcomp_pte_unmap_unlock(vmf->pte, vmf->ptl);
 	vmf->pte = NULL;
 	return VM_FAULT_NOPAGE;
 
 out_free:
+	mem_cgroup_cancel_charge(&folio->page, memcg, false);
 	folio_unlock(folio);
 	folio_put(folio);
 	return 0;

@@ -52,6 +52,9 @@
 #include <linux/swap.h>
 #include <linux/swapops.h>
 #include <linux/memcomp.h>
+#ifdef CONFIG_MEMCOMP
+#include "memcomp/page.h"
+#endif
 #include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/ksm.h>
@@ -1480,6 +1483,11 @@ static bool try_to_unmap_one(struct page *page, struct vm_area_struct *vma,
 			 */
 			entry = make_migration_entry(page, 0);
 			swp_pte = swp_entry_to_pte(entry);
+#ifdef CONFIG_MEMCOMP
+			if (folio_memcomp_reserved(page_folio(page)) &&
+			    pte_write(pteval))
+				swp_pte = memcomp_pte_mkexclusive(swp_pte);
+#endif
 			if (pte_soft_dirty(pteval))
 				swp_pte = pte_swp_mksoft_dirty(swp_pte);
 			set_pte_at(mm, pvmw.address, pvmw.pte, swp_pte);
@@ -1590,9 +1598,12 @@ static bool try_to_unmap_one(struct page *page, struct vm_area_struct *vma,
 		} else if (PageAnon(page)) {
 			swp_entry_t entry = { .val = page_private(subpage) };
 			swp_entry_t reservation = { .val = page_private(page) };
-			bool reserved = !PageSwapCache(page) &&
-				is_memcomp_entry(reservation);
+			bool reserved = false;
 			pte_t swp_pte;
+
+#ifdef CONFIG_MEMCOMP
+			reserved = folio_memcomp_reserved(page_folio(page));
+#endif
 
 			if (reserved)
 				entry = make_memcomp_entry(swp_offset(reservation) +

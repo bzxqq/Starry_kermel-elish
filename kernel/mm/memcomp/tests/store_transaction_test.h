@@ -149,9 +149,9 @@ mc16_sct_store(struct mc16_flt *f, struct mc16_sct_attempt a)
 	}
 	if (!a.unlocked)
 		folio_lock(f->folio);
-	saved_swap = f->folio->swap;
+	saved_swap = f->memcomp_folio_swap(folio);
 	if (a.bad_token)
-		f->folio->swap = make_memcomp_entry(U32_MAX - 1);
+		f->memcomp_folio_set_swap(folio, make_memcomp_entry(U32_MAX - 1));
 	if (a.extra_ref)
 		folio_get(f->folio);
 	if (a.fail)
@@ -167,7 +167,7 @@ mc16_sct_store(struct mc16_flt *f, struct mc16_sct_attempt a)
 	if (a.extra_ref)
 		folio_put(f->folio);
 	if (a.bad_token)
-		f->folio->swap = saved_swap;
+		f->memcomp_folio_set_swap(folio, saved_swap);
 	if (!a.unlocked)
 		folio_unlock(f->folio);
 	r.error = 0;

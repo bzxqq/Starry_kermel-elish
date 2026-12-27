@@ -12,8 +12,10 @@ mc16_writeback_drain_queue(int nid, struct memcomp_lru *fifo,
 			   int *write_retp, bool *attemptedp)
 {
 	unsigned long scanned = 0;
+	struct blk_plug plug;
 
 	lockdep_assert_held(&memcomp_writeback_lock);
+	blk_start_plug(&plug);
 	while (scanned < limit) {
 		struct mc16_writeback_member staged = { };
 		struct memcomp_ref ref;
@@ -77,6 +79,7 @@ mc16_writeback_drain_queue(int nid, struct memcomp_lru *fifo,
 		if (ret == -ENOSPC)
 			memcomp_reclaim_writeback_stop(nid);
 	}
+	blk_finish_plug(&plug);
 	return scanned;
 }
 #endif /* CONFIG_SWAP */

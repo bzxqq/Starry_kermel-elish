@@ -87,7 +87,7 @@ static void mc16_sr_cleanup(void *data)
 		shmem_truncate_range(file_inode(f->file), 0, (loff_t)-1);
 		fput(f->file);
 	}
-	f->cache->src->swap.val = 0;
+	f->cache->memcomp_folio_clear_swap(src);
 }
 
 static void *mc16_sr_eviction(struct folio *folio,

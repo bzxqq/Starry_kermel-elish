@@ -146,9 +146,6 @@ mc16_owner_drop_folio_held(struct memcomp_ref *ref, struct folio *folio,
 	mutex_lock(lock);
 	dropped = mc16_owner_drop_locked(ref, folio, nr_pages, page_idx, &tail);
 	mutex_unlock(lock);
-	/* Match the resident rollback invalidation even with surviving guards. */
-	if (dropped && tail.resident)
-		arch_swap_invalidate_page(SWP_MEMCOMP, ref->token);
 	mc16_ref_put_count(ref, dropped ? 2 : 1);
 	/* ref may already be empty and its slot/cluster/key already retired. */
 	mc16_owner_tail_put(&tail);

@@ -1885,7 +1885,7 @@ static void memcomp_test_store_consumes_context(struct kunit *test)
 	folio->mapping = (struct address_space *)PAGE_MAPPING_ANON;
 	__folio_set_swapbacked(folio);
 	KUNIT_EXPECT_TRUE(test, memcomp_reserve(folio));
-	if (!is_memcomp_entry(folio->swap))
+	if (!is_memcomp_entry(memcomp_folio_swap(folio)))
 		goto out_success_folio;
 	ctx = memcomp_reclaim_ctx_get(1, MEMCOMP_RECLAIM_DIRECT);
 	KUNIT_EXPECT_NOT_NULL(test, ctx);
@@ -1921,7 +1921,7 @@ out_success_folio:
 		((u8 *)dst)[i] = (i >> 5) ^ (i >> 9);
 	kunmap_local(dst);
 	KUNIT_EXPECT_TRUE(test, memcomp_reserve(folio));
-	if (!is_memcomp_entry(folio->swap))
+	if (!is_memcomp_entry(memcomp_folio_swap(folio)))
 		goto out_failure_folio;
 	ctx = memcomp_reclaim_ctx_get(1, MEMCOMP_RECLAIM_DIRECT);
 	KUNIT_EXPECT_NOT_NULL(test, ctx);
@@ -2444,7 +2444,7 @@ static void memcomp_test_admission_rollback_unescaped(struct kunit *test)
 	folio->mapping = (struct address_space *)PAGE_MAPPING_ANON;
 	__folio_set_swapbacked(folio);
 	KUNIT_ASSERT_TRUE(test, memcomp_reserve(folio));
-	token = swp_offset(folio->swap);
+	token = swp_offset(memcomp_folio_swap(folio));
 	KUNIT_ASSERT_NE(test, token, 0UL);
 	KUNIT_EXPECT_EQ(test, atomic64_read(&memcomp_pending_pages),
 			pending + 1);
@@ -2454,7 +2454,7 @@ static void memcomp_test_admission_rollback_unescaped(struct kunit *test)
 	atomic_set(&memcomp_kunit_ctx_get_fail, 0);
 	KUNIT_EXPECT_PTR_EQ(test, ctx, NULL);
 	memcomp_rollback_folio(folio);
-	KUNIT_EXPECT_EQ(test, folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, memcomp_folio_swap(folio).val, 0UL);
 	KUNIT_EXPECT_FALSE(test, memcomp_entry_present(token));
 	KUNIT_EXPECT_EQ(test, atomic64_read(&memcomp_pending_pages),
 			pending);
@@ -2752,19 +2752,19 @@ static void memcomp_test_incompressible_mark_lifetime(struct kunit *test)
 			changed);
 
 	KUNIT_EXPECT_EQ(test, memcomp_migrate_folio(dst, folio), 0);
-	KUNIT_EXPECT_EQ(test, dst->swap.val, folio->swap.val);
-	dst->swap.val = 0;
+	KUNIT_EXPECT_EQ(test, memcomp_folio_swap(dst).val, memcomp_folio_swap(folio).val);
+	memcomp_folio_clear_swap(dst);
 
 	/* Written to since. */
 	((u8 *)folio_address(folio))[PAGE_SIZE - 1] ^= 0x80;
 	KUNIT_EXPECT_FALSE(test, memcomp_folio_incompressible(folio));
 	KUNIT_EXPECT_FALSE(test, folio_test_incompressible(folio));
-	KUNIT_EXPECT_EQ(test, folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, memcomp_folio_swap(folio).val, 0UL);
 	KUNIT_EXPECT_EQ(test,
 			atomic64_read(&memcomp_incompressible_changed_pages),
 			changed + 1);
 	KUNIT_EXPECT_EQ(test, memcomp_migrate_folio(dst, folio), 0);
-	KUNIT_EXPECT_EQ(test, dst->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, memcomp_folio_swap(dst).val, 0UL);
 
 	/* Reserved again. */
 	folio_set_incompressible(folio, memcomp_folio_hash(folio));
@@ -2772,7 +2772,7 @@ static void memcomp_test_incompressible_mark_lifetime(struct kunit *test)
 	KUNIT_EXPECT_TRUE(test, folio_memcomp_reserved(folio));
 	KUNIT_EXPECT_FALSE(test, folio_test_incompressible(folio));
 	memcomp_rollback_folio(folio);
-	KUNIT_EXPECT_EQ(test, folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, memcomp_folio_swap(folio).val, 0UL);
 
 	dst->mapping = NULL;
 	folio_clear_swapbacked(dst);
@@ -2885,7 +2885,7 @@ static void memcomp_test_rollback_restores_ptes(struct kunit *test)
 
 	KUNIT_ASSERT_TRUE(test, PageAnonExclusive(&folio->page));
 	KUNIT_ASSERT_TRUE(test, memcomp_reserve(folio));
-	token = swp_offset(folio->swap);
+	token = swp_offset(memcomp_folio_swap(folio));
 	KUNIT_EXPECT_TRUE(test, memcomp_test_head_holds_anon_vma(token));
 	KUNIT_EXPECT_EQ(test, atomic_read(&anon_vma->refcount), refs + 1);
 
@@ -2898,7 +2898,7 @@ static void memcomp_test_rollback_restores_ptes(struct kunit *test)
 	KUNIT_EXPECT_TRUE(test, folio_mapped(folio));
 	/* Exclusive again, as the token PTE said; a write would not COW. */
 	KUNIT_EXPECT_TRUE(test, PageAnonExclusive(&folio->page));
-	KUNIT_EXPECT_EQ(test, folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, memcomp_folio_swap(folio).val, 0UL);
 	KUNIT_EXPECT_FALSE(test, memcomp_entry_present(token));
 	KUNIT_EXPECT_EQ(test, atomic64_read(&memcomp_restore_spans),
 			spans + 1);
@@ -2936,7 +2936,7 @@ static void memcomp_test_store_drops_anon_vma(struct kunit *test)
 	refs = atomic_read(&anon_vma->refcount);
 
 	KUNIT_ASSERT_TRUE(test, memcomp_reserve(folio));
-	token = swp_offset(folio->swap);
+	token = swp_offset(memcomp_folio_swap(folio));
 	KUNIT_EXPECT_EQ(test, atomic_read(&anon_vma->refcount), refs + 1);
 	try_to_unmap(folio, 0);
 	KUNIT_ASSERT_FALSE(test, folio_mapped(folio));
@@ -2980,10 +2980,10 @@ static void memcomp_test_invalidate_drops_anon_vma(struct kunit *test)
 	refs = atomic_read(&anon_vma->refcount);
 
 	KUNIT_ASSERT_TRUE(test, memcomp_reserve(folio));
-	token = swp_offset(folio->swap);
+	token = swp_offset(memcomp_folio_swap(folio));
 	KUNIT_EXPECT_EQ(test, atomic_read(&anon_vma->refcount), refs + 1);
 	memcomp_invalidate_folio(folio);
-	KUNIT_EXPECT_EQ(test, folio->swap.val, 0UL);
+	KUNIT_EXPECT_EQ(test, memcomp_folio_swap(folio).val, 0UL);
 	KUNIT_EXPECT_FALSE(test, memcomp_entry_present(token));
 	KUNIT_EXPECT_EQ(test, atomic_read(&anon_vma->refcount), refs);
 	folio_unlock(folio);

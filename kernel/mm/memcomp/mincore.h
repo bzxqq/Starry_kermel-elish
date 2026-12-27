@@ -12,19 +12,14 @@
 #ifdef CONFIG_SWAP
 static struct folio *mc16_mincore_swap_folio(swp_entry_t swap)
 {
-	struct swap_info_struct *si;
-	struct folio *folio;
+	struct page *page;
 
 #ifdef CONFIG_MEMCOMP_KUNIT_TEST
 	KUNIT_STATIC_STUB_REDIRECT(mc16_mincore_swap_folio, swap);
 #endif
-	si = get_swap_device(swap);
-	if (!si)
-		return ERR_PTR(-ENOENT);
-	/* No allocation, read, readahead or swap-cache hit accounting. */
-	folio = filemap_get_folio(swap_address_space(swap), swap_cache_index(swap));
-	put_swap_device(si);
-	return folio;
+	/* The caller holds a backing-slot reference through the lookup. */
+	page = find_get_page(swap_address_space(swap), swp_offset(swap));
+	return page ? page_folio(page) : ERR_PTR(-ENOENT);
 }
 #endif
 

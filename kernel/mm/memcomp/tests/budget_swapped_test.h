@@ -103,7 +103,7 @@ static int mc16_bw_capture(struct mc16_bw *f, unsigned int index)
 	unsigned long token;
 	bool valid;
 
-	/* Successful source release clears folio->swap: read the actual token PTE. */
+	/* Successful source release clears memcomp_folio_swap(folio): read the actual token PTE. */
 	{
 		pte_t pte = mc16_flt_read(f->bm->seed, p->addr);
 

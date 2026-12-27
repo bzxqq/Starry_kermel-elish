@@ -393,6 +393,39 @@ static inline void num_poisoned_pages_inc(void)
 
 #if defined(CONFIG_MEMORY_FAILURE) || defined(CONFIG_MIGRATION) || \
     defined(CONFIG_DEVICE_PRIVATE) || defined(CONFIG_MEMCOMP)
+#ifdef CONFIG_MEMCOMP
+/* Bit 59 is above arm64's swap offset and PTE_PROT_NONE fields. */
+#define MEMCOMP_PTE_EXCLUSIVE BIT_ULL(59)
+
+static inline bool memcomp_pte_exclusive(pte_t pte)
+{
+	return pte_val(pte) & MEMCOMP_PTE_EXCLUSIVE;
+}
+
+static inline pte_t memcomp_pte_mkexclusive(pte_t pte)
+{
+	return __pte(pte_val(pte) | MEMCOMP_PTE_EXCLUSIVE);
+}
+
+static inline pte_t memcomp_pte_clear_exclusive(pte_t pte)
+{
+	return __pte(pte_val(pte) & ~MEMCOMP_PTE_EXCLUSIVE);
+}
+
+static inline pte_t memcomp_pte_move_offset(pte_t pte, long delta)
+{
+	swp_entry_t entry = pte_to_swp_entry(pte);
+	pte_t moved = swp_entry_to_pte(swp_entry(swp_type(entry),
+						 swp_offset(entry) + delta));
+
+	if (memcomp_pte_exclusive(pte))
+		moved = memcomp_pte_mkexclusive(moved);
+	if (pte_swp_soft_dirty(pte))
+		moved = pte_swp_mksoft_dirty(moved);
+	return moved;
+}
+#endif
+
 static inline int non_swap_entry(swp_entry_t entry)
 {
 	return swp_type(entry) >= MAX_SWAPFILES;
