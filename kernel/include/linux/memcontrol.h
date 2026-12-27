@@ -438,6 +438,14 @@ static inline unsigned short mem_cgroup_id(struct mem_cgroup *memcg)
 }
 struct mem_cgroup *mem_cgroup_from_id(unsigned short id);
 
+#ifdef CONFIG_MEMCOMP
+/* The caller stabilizes the source page and owns a reference to any nonzero ID. */
+int mem_cgroup_memcomp_id_get_checked(struct page *page, unsigned short *id);
+unsigned short mem_cgroup_memcomp_id_get(struct page *page);
+bool mem_cgroup_memcomp_id_get_ref(unsigned short id);
+void mem_cgroup_memcomp_id_put(unsigned short id);
+#endif
+
 static inline struct mem_cgroup *lruvec_memcg(struct lruvec *lruvec)
 {
 	struct mem_cgroup_per_node *mz;
@@ -971,6 +979,29 @@ static inline struct mem_cgroup *mem_cgroup_from_id(unsigned short id)
 	/* XXX: This should always return root_mem_cgroup */
 	return NULL;
 }
+
+#ifdef CONFIG_MEMCOMP
+static inline int mem_cgroup_memcomp_id_get_checked(struct page *page,
+						    unsigned short *id)
+{
+	*id = 0;
+	return 0;
+}
+
+static inline unsigned short mem_cgroup_memcomp_id_get(struct page *page)
+{
+	return 0;
+}
+
+static inline bool mem_cgroup_memcomp_id_get_ref(unsigned short id)
+{
+	return !id;
+}
+
+static inline void mem_cgroup_memcomp_id_put(unsigned short id)
+{
+}
+#endif
 
 static inline struct mem_cgroup *lruvec_memcg(struct lruvec *lruvec)
 {

@@ -352,7 +352,7 @@ static void memcomp_test_workingset_storage_source_id(struct kunit *test)
 	ret = mem_cgroup_memcomp_charge(hold->folio, &init_mm, GFP_KERNEL, 0);
 	KUNIT_ASSERT_EQ(test, ret, 0);
 	if (mem_cgroup_disabled()) {
-		KUNIT_EXPECT_EQ(test, mem_cgroup_memcomp_id_get(hold->folio),
+		KUNIT_EXPECT_EQ(test, mem_cgroup_memcomp_id_get(&hold->folio->page),
 				(unsigned short)0);
 		return;
 	}
@@ -361,7 +361,7 @@ static void memcomp_test_workingset_storage_source_id(struct kunit *test)
 	expected_id = mem_cgroup_id(memcg);
 	KUNIT_EXPECT_NE(test, expected_id, (unsigned short)0);
 	KUNIT_EXPECT_PTR_EQ(test, memcg, root_mem_cgroup);
-	hold->id = mem_cgroup_memcomp_id_get(hold->folio);
+	hold->id = mem_cgroup_memcomp_id_get(&hold->folio->page);
 	KUNIT_EXPECT_EQ(test, hold->id, expected_id);
 	got = mem_cgroup_memcomp_id_get_ref(hold->id);
 	KUNIT_EXPECT_TRUE(test, got);
@@ -389,7 +389,7 @@ static void memcomp_test_workingset_storage_root_source(struct kunit *test)
 	folio_lock(hold->folio);
 	/* An uncharged source still has root identity, not the later reader's. */
 	KUNIT_EXPECT_PTR_EQ(test, folio_memcg(hold->folio), NULL);
-	KUNIT_ASSERT_EQ(test, mem_cgroup_memcomp_id_get_checked(hold->folio,
+	KUNIT_ASSERT_EQ(test, mem_cgroup_memcomp_id_get_checked(&hold->folio->page,
 								&hold->id), 0);
 	if (mem_cgroup_disabled()) {
 		KUNIT_EXPECT_EQ(test, hold->id, (unsigned short)0);

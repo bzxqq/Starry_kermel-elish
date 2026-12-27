@@ -19,12 +19,12 @@
 #include <crypto/algapi.h>
 #include <linux/atomic.h>
 #include <linux/bitmap.h>
-#include <linux/cacheflush.h>
 #include <linux/cpumask.h>
 #include <linux/crypto.h>
 #include <linux/errno.h>
 #include <linux/gfp.h>
 #include <linux/hash.h>
+#include <linux/highmem.h>
 #include <linux/init.h>
 #include <linux/jiffies.h>
 #include <linux/kobject.h>
@@ -61,7 +61,8 @@
 #include <linux/xarray.h>
 #include <linux/zsmalloc.h>
 
-#include "swap.h"
+#include <asm/cacheflush.h>
+
 #include "memcomp/fault_alloc.h"
 #include "internal.h"
 

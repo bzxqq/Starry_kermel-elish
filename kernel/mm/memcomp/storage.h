@@ -307,7 +307,7 @@ static inline int mc16_source_id_get(struct folio *folio, unsigned short *id)
 #ifdef CONFIG_MEMCOMP_KUNIT_TEST
 	KUNIT_STATIC_STUB_REDIRECT(mc16_source_id_get, folio, id);
 #endif
-	return mem_cgroup_memcomp_id_get_checked(folio, id);
+	return mem_cgroup_memcomp_id_get_checked(&folio->page, id);
 }
 
 static inline bool mc16_owner_id_get_ref(unsigned short id)

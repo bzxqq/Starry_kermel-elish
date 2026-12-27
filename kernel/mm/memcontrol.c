@@ -4469,6 +4469,77 @@ struct mem_cgroup *mem_cgroup_from_id(unsigned short id)
 	return idr_find(&mem_cgroup_idr, id);
 }
 
+#ifdef CONFIG_MEMCOMP
+/*
+ * Members keep the source memcg ID pinned independently of payload ownership.
+ * The caller stabilizes the source page. Uncharged pages use the root ID.
+ * An online ID that cannot be acquired must fail the reservation.
+ */
+int mem_cgroup_memcomp_id_get_checked(struct page *page, unsigned short *id)
+{
+	struct mem_cgroup *memcg;
+	int ret = 0;
+
+	*id = 0;
+	if (mem_cgroup_disabled())
+		return 0;
+
+	rcu_read_lock();
+	memcg = page_memcg(page);
+	if (!memcg)
+		memcg = root_mem_cgroup;
+	if (atomic_inc_not_zero(&memcg->id.ref)) {
+		*id = mem_cgroup_id(memcg);
+	} else if (css_tryget_online(&memcg->css)) {
+		/* Online state normally already owns an ID reference. */
+		css_put(&memcg->css);
+		ret = -EAGAIN;
+	}
+	rcu_read_unlock();
+	return ret;
+}
+
+/* Convenience for callers with an already known, available source identity. */
+unsigned short mem_cgroup_memcomp_id_get(struct page *page)
+{
+	unsigned short id;
+
+	WARN_ON_ONCE(mem_cgroup_memcomp_id_get_checked(page, &id));
+	return id;
+}
+
+/* The caller keeps its existing ID reference until this operation returns. */
+bool mem_cgroup_memcomp_id_get_ref(unsigned short id)
+{
+	struct mem_cgroup *memcg;
+	bool got;
+
+	if (!id)
+		return true;
+	if (mem_cgroup_disabled())
+		return false;
+
+	rcu_read_lock();
+	memcg = mem_cgroup_from_id(id);
+	got = memcg && atomic_inc_not_zero(&memcg->id.ref);
+	rcu_read_unlock();
+	return got;
+}
+
+void mem_cgroup_memcomp_id_put(unsigned short id)
+{
+	struct mem_cgroup *memcg;
+
+	if (!id || mem_cgroup_disabled())
+		return;
+	rcu_read_lock();
+	memcg = mem_cgroup_from_id(id);
+	if (!WARN_ON_ONCE(!memcg))
+		mem_cgroup_id_put(memcg);
+	rcu_read_unlock();
+}
+#endif
+
 static int alloc_mem_cgroup_per_node_info(struct mem_cgroup *memcg, int node)
 {
 	struct mem_cgroup_per_node *pn;
