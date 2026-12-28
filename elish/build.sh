@@ -18,10 +18,12 @@ for panel in arch/arm64/boot/dts/vendor/qcom/dsi-panel-k81-{35-02-0b,42-02-0a}-v
 done
 
 build elish_defconfig
+scripts/config --file out/.config --set-str LOCALVERSION "-Starry_Kernel"
 if [[ "${MEMCOMP:-false}" == true ]]; then
     scripts/config --file out/.config -d ZRAM -d ZSWAP -e ZSMALLOC -e MEMCOMP
 fi
 build olddefconfig
+grep -x 'CONFIG_LOCALVERSION="-Starry_Kernel"' out/.config
 
 for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS LRU_GEN LRU_GEN_ENABLED; do
     grep -x "CONFIG_$opt=y" out/.config || { echo "Missing CONFIG_$opt"; exit 1; }
@@ -43,6 +45,7 @@ grep -w lru_gen_add_mm out/System.map
 if [[ "${MEMCOMP:-false}" == true ]]; then
     grep -w memcomp_init out/System.map
 fi
+grep -F Starry_Kernel out/include/config/kernel.release
 
 artifacts="$root/artifacts"
 mkdir -p "$artifacts"
