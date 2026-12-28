@@ -2117,6 +2117,10 @@ static void set_oss_panel_width_height(struct dsi_panel *panel)
 			panel_height = 154;
 			break;
 		case HARDWARE_PLATFORM_ELISH:
+			/* MIUI elish HWC expects panel dimensions in 0.1 mm. */
+			panel_width = 1474;
+			panel_height = 2359;
+			break;
 		case HARDWARE_PLATFORM_ENUMA:
 			panel_width = 147;
 			panel_height = 236;
