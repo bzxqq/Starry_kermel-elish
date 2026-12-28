@@ -20,7 +20,7 @@ done
 build elish_defconfig
 scripts/config --file out/.config --set-str LOCALVERSION "-Starry_Kernel"
 scripts/config --file out/.config -e MODULE_SIG -e MODULE_SIG_FORCE \
-    --set-str MODULE_SIG_HASH sha256 \
+    -e MODULE_SIG_SHA256 \
     --set-str SYSTEM_TRUSTED_KEYS certs/anticheat_module_signing_cert.pem
 if [[ "${MEMCOMP:-false}" == true ]]; then
     scripts/config --file out/.config -d ZRAM -d ZSWAP -e ZSMALLOC -e MEMCOMP
@@ -31,6 +31,7 @@ for opt in MODULE_SIG MODULE_SIG_FORCE MODULE_SIG_ALL SYSTEM_TRUSTED_KEYRING; do
     grep -x "CONFIG_$opt=y" out/.config || { echo "Missing CONFIG_$opt"; exit 1; }
 done
 grep -x 'CONFIG_MODULE_SIG_HASH="sha256"' out/.config
+grep -x 'CONFIG_MODULE_SIG_SHA256=y' out/.config
 grep -x 'CONFIG_SYSTEM_TRUSTED_KEYS="certs/anticheat_module_signing_cert.pem"' out/.config
 
 for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS LRU_GEN LRU_GEN_ENABLED; do
