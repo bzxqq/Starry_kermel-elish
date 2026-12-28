@@ -27,6 +27,7 @@ for panel in arch/arm64/boot/dts/vendor/qcom/dsi-panel-k81-{35-02-0b,42-02-0a}-v
     grep -q 'physical-height-dimension = <2359>' "$panel"
 done
 build elish_defconfig
+scripts/config --file out/.config --set-str LOCALVERSION "-Starry_Kernel"
 scripts/config --file out/.config --set-str STATIC_USERMODEHELPER_PATH /system/bin/micd \
     -e PERF_CRITICAL_RT_TASK -e SF_BINDER -e OVERLAY_FS -e MIGT -e MIGT_ENERGY_MODEL \
     -e MIHW -e PACKAGE_RUNTIME_INFO -e BINDER_OPT -e KPERFEVENTS -e MILLET \
@@ -37,6 +38,7 @@ scripts/config --file out/.config -d CFI_CLANG -d LTO_CLANG -e LTO_NONE \
     -d SHADOW_CALL_STACK -e MODULES -e MODVERSIONS -e KALLSYMS -e KALLSYMS_ALL \
     -e KPROBES -e KSU -d KSU_DEBUG -e SWAP -e ZRAM -e MEMCG -e LRU_GEN -e LRU_GEN_ENABLED -e IKCONFIG -e IKCONFIG_PROC
 build olddefconfig
+grep -x 'CONFIG_LOCALVERSION="-Starry_Kernel"' out/.config
 for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS ZRAM LRU_GEN LRU_GEN_ENABLED; do
     grep -x "CONFIG_$opt=y" out/.config || { echo "Missing $opt"; exit 1; }
 done
@@ -46,6 +48,7 @@ build Image dtbo.img modules
 test -s out/Module.symvers
 grep -w kernelsu_init out/System.map
 grep -w lru_gen_add_mm out/System.map
+grep -F Starry_Kernel out/include/config/kernel.release
 mkdir "$root/artifacts"
 cp out/arch/arm64/boot/{Image,dtbo.img} out/Module.symvers "$root/artifacts/"
 cp out/.config "$root/artifacts/kernel.config"
