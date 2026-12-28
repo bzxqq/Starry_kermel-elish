@@ -19,11 +19,19 @@ done
 
 build elish_defconfig
 scripts/config --file out/.config --set-str LOCALVERSION "-Starry_Kernel"
+scripts/config --file out/.config -e MODULE_SIG -e MODULE_SIG_FORCE \
+    --set-str MODULE_SIG_HASH sha256 \
+    --set-str SYSTEM_TRUSTED_KEYS certs/anticheat_module_signing_cert.pem
 if [[ "${MEMCOMP:-false}" == true ]]; then
     scripts/config --file out/.config -d ZRAM -d ZSWAP -e ZSMALLOC -e MEMCOMP
 fi
 build olddefconfig
 grep -x 'CONFIG_LOCALVERSION="-Starry_Kernel"' out/.config
+for opt in MODULE_SIG MODULE_SIG_FORCE MODULE_SIG_ALL SYSTEM_TRUSTED_KEYRING; do
+    grep -x "CONFIG_$opt=y" out/.config || { echo "Missing CONFIG_$opt"; exit 1; }
+done
+grep -x 'CONFIG_MODULE_SIG_HASH="sha256"' out/.config
+grep -x 'CONFIG_SYSTEM_TRUSTED_KEYS="certs/anticheat_module_signing_cert.pem"' out/.config
 
 for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES MODVERSIONS LRU_GEN LRU_GEN_ENABLED; do
     grep -x "CONFIG_$opt=y" out/.config || { echo "Missing CONFIG_$opt"; exit 1; }
@@ -51,6 +59,7 @@ artifacts="$root/artifacts"
 mkdir -p "$artifacts"
 cp out/arch/arm64/boot/{Image,dtbo.img} out/Module.symvers "$artifacts/"
 cp out/.config "$artifacts/kernel.config"
+cp certs/anticheat_module_signing_cert.pem "$artifacts/"
 dts=out/arch/arm64/boot/dts/vendor/qcom
 cat "$dts"/kona{,-v2,-v2.1}.dtb > "$artifacts/dtb"
 case $(od -An -tx1 -j 56 -N 4 "$artifacts/Image" | tr -d ' \n') in
@@ -61,4 +70,4 @@ esac
 cd "$artifacts"
 cp "$root/elish/sources.txt" sources.txt
 printf 'Starry %s\n' "${GITHUB_SHA:-$(git -C "$root" rev-parse HEAD)}" >> sources.txt
-sha256sum Image dtb dtbo.img Module.symvers kernel.config sources.txt > SHA256SUMS
+sha256sum Image dtb dtbo.img Module.symvers kernel.config anticheat_module_signing_cert.pem sources.txt > SHA256SUMS
