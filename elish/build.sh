@@ -40,6 +40,10 @@ fi
 build security/selinux/
 build Image dtbo.img modules
 test -s out/Module.symvers
+embedded_config=$(mktemp)
+trap 'rm -f "$embedded_config"' EXIT
+bash scripts/extract-ikconfig out/arch/arm64/boot/Image > "$embedded_config"
+cmp out/.config "$embedded_config"
 grep -w kernelsu_init out/System.map
 grep -w lru_gen_add_mm out/System.map
 if [[ "${MEMCOMP:-false}" == true ]]; then
