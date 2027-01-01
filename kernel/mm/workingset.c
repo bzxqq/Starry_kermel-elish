@@ -358,6 +358,16 @@ void *workingset_memcomp_eviction(struct page *page,
 	if (lru_gen_enabled())
 		return lru_gen_eviction(page);
 
+	/*
+	 * Shmem and global reclaim pass NULL. Unlike newer kernels, 4.19
+	 * requires a concrete memcg for both the lruvec and shadow ID.
+	 * Match workingset_eviction() and skip uncharged pages.
+	 */
+	if (!target_memcg)
+		target_memcg = page_memcg(page);
+	if (!mem_cgroup_disabled() && !target_memcg)
+		return NULL;
+
 	lruvec = mem_cgroup_lruvec(pgdat, target_memcg);
 	eviction = atomic_long_add_return(1UL << compound_order(page),
 					  &lruvec->inactive_age);
