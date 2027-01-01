@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       memcomp:
-        description: "Enable experimental Linux 4.19 MemComp (requires active swap)"
+        description: "Enable experimental Linux 4.19 MemComp (optional swap backing)"
         type: boolean
         default: false
 permissions:
