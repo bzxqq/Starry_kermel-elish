@@ -126,33 +126,6 @@ const uint16_t gesture_key_array[] = {
 };
 #endif
 
-#if WAKEUP_GESTURE && defined(CONFIG_TOUCHSCREEN_COMMON)
-static ssize_t double_tap_show(struct kobject *kobj,
-			       struct kobj_attribute *attr, char *buf)
-{
-	return sprintf(buf, "%d\n", ts->db_wakeup);
-}
-
-static ssize_t double_tap_store(struct kobject *kobj,
-				struct kobj_attribute *attr, const char *buf,
-				size_t count)
-{
-	int rc, val;
-
-	rc = kstrtoint(buf, 10, &val);
-	if (rc)
-		return -EINVAL;
-
-	ts->db_wakeup = !!val;
-	return count;
-}
-
-static struct tp_common_ops double_tap_ops = {
-	.show = double_tap_show,
-	.store = double_tap_store,
-};
-#endif
-
 #ifdef CONFIG_MTK_SPI
 const struct mt_chip_conf spi_ctrdata = {
 	.setuptime = 25,
@@ -2289,11 +2262,19 @@ static int nvt_set_cur_value(int nvt_mode, int nvt_value)
 		nvt_set_gesture_mode();
 		return 0;
 	} else if (nvt_mode == Touch_Pen_ENABLE && ts && nvt_value >= 0) {
+		bool previous;
+		int ret;
+
+		mutex_lock(&ts->lock);
+		previous = ts->pen_input_dev_enable;
 		ts->pen_input_dev_enable = !!nvt_value;
 		NVT_LOG("%s pen input dev ", ts->pen_input_dev_enable ? "ENABLE" : "DISABLE");
-		disable_pen_input_device(!ts->pen_input_dev_enable);
+		ret = disable_pen_input_device(!ts->pen_input_dev_enable);
+		if (ret < 0)
+			ts->pen_input_dev_enable = previous;
 		release_pen_event();
-		return 0;
+		mutex_unlock(&ts->lock);
+		return ret < 0 ? ret : 0;
 	}
 
 	if (nvt_value > xiaomi_touch_interfaces.touch_mode[nvt_mode][GET_MAX_VALUE]) {
@@ -2753,6 +2734,78 @@ void nvt_tp_state_recovery(struct nvt_ts_data *ts)
 	schedule_work(&ts->pen_charge_state_change_work);
 }
 
+#if WAKEUP_GESTURE && defined(CONFIG_TOUCHSCREEN_COMMON)
+static ssize_t double_tap_show(struct kobject *kobj,
+			       struct kobj_attribute *attr, char *buf)
+{
+	int pending = READ_ONCE(ts->gesture_command_delayed);
+	int flags = pending >= 0 ? pending : READ_ONCE(ts->db_wakeup);
+
+	return sprintf(buf, "%d\n", flags & 1);
+}
+
+static ssize_t double_tap_store(struct kobject *kobj,
+				struct kobj_attribute *attr, const char *buf,
+				size_t count)
+{
+	bool enabled;
+	int ret;
+
+	if (kstrtobool(buf, &enabled))
+		return -EINVAL;
+#ifdef CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE
+	ret = nvt_set_cur_value(Touch_Doubletap_Mode, enabled);
+#else
+	ts->db_wakeup = enabled;
+	ret = 0;
+#endif
+	if (ret < 0)
+		return ret;
+	return count;
+}
+
+static struct kobj_attribute double_tap_attr =
+	__ATTR(double_tap, 0644, double_tap_show, double_tap_store);
+
+#ifdef CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE
+static ssize_t pen_enable_show(struct kobject *kobj,
+			       struct kobj_attribute *attr, char *buf)
+{
+	return sprintf(buf, "%d\n", !!READ_ONCE(ts->pen_input_dev_enable));
+}
+
+static ssize_t pen_enable_store(struct kobject *kobj,
+				struct kobj_attribute *attr, const char *buf,
+				size_t count)
+{
+	bool enabled;
+	int ret;
+
+	if (kstrtobool(buf, &enabled))
+		return -EINVAL;
+	ret = nvt_set_cur_value(Touch_Pen_ENABLE, enabled);
+	if (ret < 0)
+		return ret;
+	return count;
+}
+
+static struct kobj_attribute pen_enable_attr =
+	__ATTR(pen_enable, 0644, pen_enable_show, pen_enable_store);
+#endif
+
+static struct attribute *nvt_tp_attrs[] = {
+	&double_tap_attr.attr,
+#ifdef CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE
+	&pen_enable_attr.attr,
+#endif
+	NULL,
+};
+
+static const struct attribute_group nvt_tp_group = {
+	.attrs = nvt_tp_attrs,
+};
+#endif
+
 /*******************************************************
 Description:
 	Novatek touchscreen driver probe function.
@@ -2939,10 +2992,6 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	for (retry = 0; retry < (sizeof(gesture_key_array) / sizeof(gesture_key_array[0])); retry++) {
 		input_set_capability(ts->input_dev, EV_KEY, gesture_key_array[retry]);
 	}
-#endif
-
-#if WAKEUP_GESTURE && defined(CONFIG_TOUCHSCREEN_COMMON)
-	tp_common_set_double_tap_ops(&double_tap_ops);
 #endif
 
 	sprintf(ts->phys, "input/ts");
@@ -3190,7 +3239,10 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	NVT_LOG("end\n");
 
 	nvt_irq_enable(true);
-
+#if WAKEUP_GESTURE && defined(CONFIG_TOUCHSCREEN_COMMON)
+	if (!touchpanel_kobj || sysfs_create_group(touchpanel_kobj, &nvt_tp_group))
+		NVT_ERR("Failed to register touchpanel controls\n");
+#endif
 	return 0;
 
 err_register_power_supply_notif_failed:
@@ -3315,6 +3367,10 @@ return:
 *******************************************************/
 static int32_t nvt_ts_remove(struct spi_device *client)
 {
+#if WAKEUP_GESTURE && defined(CONFIG_TOUCHSCREEN_COMMON)
+	if (touchpanel_kobj)
+		sysfs_remove_group(touchpanel_kobj, &nvt_tp_group);
+#endif
 	NVT_LOG("Removing driver...\n");
 
 	if (ts->power_supply_notifier.notifier_call) {

@@ -12,6 +12,7 @@
 #include <linux/of.h>
 #include <linux/slab.h>
 #include <linux/device.h>
+#include <linux/input/tp_common.h>
 #include "xiaomi_keyboard.h"
 #include <drm/drm_notifier_mi.h>
 #include <linux/notifier.h>
@@ -20,7 +21,8 @@ extern void usb_reset_host(void);
 
 static struct xiaomi_keyboard_data *mdata;
 
-static void set_keyboard_status(bool on);
+static DEFINE_MUTEX(keyboard_status_lock);
+static int set_keyboard_status(bool on);
 
 static void xiaomi_keyboard_reset(void)
 {
@@ -435,26 +437,27 @@ static void kb_power_supply_work(struct work_struct *work)
 	mutex_unlock(&mdata->power_supply_lock);
 }
 
-static void set_keyboard_status(bool on)
+static int change_keyboard_status(bool on)
 {
 	int ret = 0;
 
 	if (!mdata || !(mdata->pdata)) {
 		MI_KB_ERR("mdata or pdata not ready, return!");
-		return;
+		return -ENODEV;
 	}
 
 	if (on && !(mdata->keyboard_is_enable)) {
 		ret = xiaomi_keyboard_power_on();
 		if (ret) {
 			MI_KB_ERR("Init 3.3V power failed\n");
-			return;
+			return ret;
 		}
 		msleep(1);
 		ret = xiaomi_keyboard_setup_gpio(mdata->pdata);
 		if (ret) {
+			xiaomi_keyboard_power_off();
 			MI_KB_ERR("setup gpio failed\n");
-			return;
+			return ret;
 		}
 		msleep(2);
 
@@ -481,14 +484,51 @@ static void set_keyboard_status(bool on)
 		ret = xiaomi_keyboard_resetup_gpio(mdata->pdata);
 		if (ret < 0) {
 			MI_KB_ERR("resetup gpio failed\n");
-			return;
+			return ret;
 		}
 		xiaomi_keyboard_power_off();
 		mdata->keyboard_is_enable = false;
 	} else {
 		MI_KB_INFO("keyboard status do not need change!");
 	}
+	return 0;
 }
+
+static int set_keyboard_status(bool on)
+{
+	int ret;
+
+	mutex_lock(&keyboard_status_lock);
+	ret = change_keyboard_status(on);
+	mutex_unlock(&keyboard_status_lock);
+	return ret;
+}
+
+#ifdef CONFIG_TOUCHSCREEN_COMMON
+static ssize_t keyboard_show(struct kobject *kobj,
+			       struct kobj_attribute *attr, char *buf)
+{
+	return sprintf(buf, "%d\n", !!READ_ONCE(mdata->keyboard_is_enable));
+}
+
+static ssize_t keyboard_store(struct kobject *kobj,
+				struct kobj_attribute *attr, const char *buf,
+				size_t count)
+{
+	bool enabled;
+	int ret;
+
+	if (kstrtobool(buf, &enabled))
+		return -EINVAL;
+	ret = set_keyboard_status(enabled);
+	if (ret < 0)
+		return ret;
+	return count;
+}
+
+static struct kobj_attribute keyboard_attr =
+	__ATTR(keyboard, 0644, keyboard_show, keyboard_store);
+#endif
 
 /*******************************************************
 Description:
@@ -580,6 +620,10 @@ static int xiaomi_keyboard_probe(struct platform_device *pdev)
 		goto err_register_power_supply_notif_failed;
 	}
 
+#ifdef CONFIG_TOUCHSCREEN_COMMON
+	if (!touchpanel_kobj || sysfs_create_file(touchpanel_kobj, &keyboard_attr.attr))
+		MI_KB_ERR("Failed to register keyboard control\n");
+#endif
 	MI_KB_INFO("Success\n");
 	return ret;
 
@@ -610,6 +654,10 @@ out:
 static int xiaomi_keyboard_remove(struct platform_device *pdev)
 {
 	MI_KB_INFO("enter\n");
+#ifdef CONFIG_TOUCHSCREEN_COMMON
+	if (touchpanel_kobj)
+		sysfs_remove_file(touchpanel_kobj, &keyboard_attr.attr);
+#endif
 	mi_drm_unregister_client(&mdata->drm_notif);
 	destroy_workqueue(mdata->event_wq);
 	xiaomi_keyboard_gpio_deconfig(mdata->pdata);
