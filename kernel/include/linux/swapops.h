@@ -50,6 +50,28 @@ static inline pgoff_t swp_offset(swp_entry_t entry)
 	return entry.val & SWP_OFFSET_MASK;
 }
 
+#ifdef CONFIG_MEMCOMP
+static inline bool is_memcomp_entry(swp_entry_t entry)
+{
+	return swp_type(entry) == SWP_MEMCOMP;
+}
+
+static inline swp_entry_t make_memcomp_entry(pgoff_t offset)
+{
+	return swp_entry(SWP_MEMCOMP, offset);
+}
+#else
+static inline bool is_memcomp_entry(swp_entry_t entry)
+{
+	return false;
+}
+
+static inline swp_entry_t make_memcomp_entry(pgoff_t offset)
+{
+	return swp_entry(0, 0);
+}
+#endif
+
 #ifdef CONFIG_MMU
 /* check whether a pte points to a swap entry */
 static inline int is_swap_pte(pte_t pte)
@@ -370,7 +392,40 @@ static inline void num_poisoned_pages_inc(void)
 #endif
 
 #if defined(CONFIG_MEMORY_FAILURE) || defined(CONFIG_MIGRATION) || \
-    defined(CONFIG_DEVICE_PRIVATE)
+    defined(CONFIG_DEVICE_PRIVATE) || defined(CONFIG_MEMCOMP)
+#ifdef CONFIG_MEMCOMP
+/* Bit 59 is above arm64's swap offset and PTE_PROT_NONE fields. */
+#define MEMCOMP_PTE_EXCLUSIVE BIT_ULL(59)
+
+static inline bool memcomp_pte_exclusive(pte_t pte)
+{
+	return pte_val(pte) & MEMCOMP_PTE_EXCLUSIVE;
+}
+
+static inline pte_t memcomp_pte_mkexclusive(pte_t pte)
+{
+	return __pte(pte_val(pte) | MEMCOMP_PTE_EXCLUSIVE);
+}
+
+static inline pte_t memcomp_pte_clear_exclusive(pte_t pte)
+{
+	return __pte(pte_val(pte) & ~MEMCOMP_PTE_EXCLUSIVE);
+}
+
+static inline pte_t memcomp_pte_move_offset(pte_t pte, long delta)
+{
+	swp_entry_t entry = pte_to_swp_entry(pte);
+	pte_t moved = swp_entry_to_pte(swp_entry(swp_type(entry),
+						 swp_offset(entry) + delta));
+
+	if (memcomp_pte_exclusive(pte))
+		moved = memcomp_pte_mkexclusive(moved);
+	if (pte_swp_soft_dirty(pte))
+		moved = pte_swp_mksoft_dirty(moved);
+	return moved;
+}
+#endif
+
 static inline int non_swap_entry(swp_entry_t entry)
 {
 	return swp_type(entry) >= MAX_SWAPFILES;

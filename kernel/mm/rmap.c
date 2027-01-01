@@ -51,6 +51,10 @@
 #include <linux/pagemap.h>
 #include <linux/swap.h>
 #include <linux/swapops.h>
+#include <linux/memcomp.h>
+#ifdef CONFIG_MEMCOMP
+#include "memcomp/page.h"
+#endif
 #include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/ksm.h>
@@ -1479,6 +1483,11 @@ static bool try_to_unmap_one(struct page *page, struct vm_area_struct *vma,
 			 */
 			entry = make_migration_entry(page, 0);
 			swp_pte = swp_entry_to_pte(entry);
+#ifdef CONFIG_MEMCOMP
+			if (folio_memcomp_reserved(page_folio(page)) &&
+			    pte_write(pteval))
+				swp_pte = memcomp_pte_mkexclusive(swp_pte);
+#endif
 			if (pte_soft_dirty(pteval))
 				swp_pte = pte_swp_mksoft_dirty(swp_pte);
 			set_pte_at(mm, pvmw.address, pvmw.pte, swp_pte);
@@ -1588,12 +1597,23 @@ static bool try_to_unmap_one(struct page *page, struct vm_area_struct *vma,
 			 */
 		} else if (PageAnon(page)) {
 			swp_entry_t entry = { .val = page_private(subpage) };
+			swp_entry_t reservation = { .val = page_private(page) };
+			bool reserved = false;
 			pte_t swp_pte;
+
+#ifdef CONFIG_MEMCOMP
+			reserved = folio_memcomp_reserved(page_folio(page));
+#endif
+
+			if (reserved)
+				entry = make_memcomp_entry(swp_offset(reservation) +
+							   (subpage - page));
 			/*
-			 * Store the swap location in the pte.
+			 * Install the reserved token or the real swap slot in the PTE.
 			 * See handle_pte_fault() ...
 			 */
-			if (unlikely(PageSwapBacked(page) != PageSwapCache(page))) {
+			if (unlikely(PageSwapBacked(page) != PageSwapCache(page)) &&
+			    !reserved) {
 				WARN_ON_ONCE(1);
 				ret = false;
 				/* We have to invalidate as we cleared the pte */
@@ -1647,13 +1667,16 @@ static bool try_to_unmap_one(struct page *page, struct vm_area_struct *vma,
 				break;
 			}
 
-			if (swap_duplicate(entry) < 0) {
+			if (reserved ? !memcomp_entry_get(swp_offset(entry)) :
+				       swap_duplicate(entry) < 0) {
 				set_pte_at(mm, address, pvmw.pte, pteval);
 				ret = false;
 				page_vma_mapped_walk_done(&pvmw);
 				break;
 			}
 			if (arch_unmap_one(mm, vma, address, pteval) < 0) {
+				if (reserved)
+					memcomp_invalidate(swp_offset(entry));
 				set_pte_at(mm, address, pvmw.pte, pteval);
 				ret = false;
 				page_vma_mapped_walk_done(&pvmw);

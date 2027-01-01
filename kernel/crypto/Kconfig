@@ -1842,6 +1842,14 @@ config CRYPTO_LZ4
 	help
 	  This is the LZ4 algorithm.
 
+config CRYPTO_LZ4KD
+	bool "LZ4KD independent 4 KiB page compression"
+	depends on ARM64 && ARM64_4K_PAGES
+	select CRYPTO_ALGAPI
+	help
+	  Synchronous page codec for MemComp. Requires an 8 KiB output
+	  workspace and uses no reference pages or delta metadata.
+
 config CRYPTO_LZ4HC
 	tristate "LZ4HC compression algorithm"
 	select CRYPTO_ALGAPI

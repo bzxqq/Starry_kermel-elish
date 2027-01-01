@@ -33,6 +33,7 @@
 
 #include <linux/page_counter.h>
 #include <linux/memcontrol.h>
+#include <linux/kref.h>
 #include <linux/cgroup.h>
 #include <linux/mm.h>
 #include <linux/sched/mm.h>
@@ -4469,6 +4470,322 @@ struct mem_cgroup *mem_cgroup_from_id(unsigned short id)
 	return idr_find(&mem_cgroup_idr, id);
 }
 
+#ifdef CONFIG_MEMCOMP
+/*
+ * Members keep the source memcg ID pinned independently of payload ownership.
+ * The caller stabilizes the source page. Uncharged pages use the root ID.
+ * An online ID that cannot be acquired must fail the reservation.
+ */
+int mem_cgroup_memcomp_id_get_checked(struct page *page, unsigned short *id)
+{
+	struct mem_cgroup *memcg;
+	int ret = 0;
+
+	*id = 0;
+	if (mem_cgroup_disabled())
+		return 0;
+
+	rcu_read_lock();
+	memcg = page_memcg(page);
+	if (!memcg)
+		memcg = root_mem_cgroup;
+	if (atomic_inc_not_zero(&memcg->id.ref)) {
+		*id = mem_cgroup_id(memcg);
+	} else if (css_tryget_online(&memcg->css)) {
+		/* Online state normally already owns an ID reference. */
+		css_put(&memcg->css);
+		ret = -EAGAIN;
+	}
+	rcu_read_unlock();
+	return ret;
+}
+
+/* Convenience for callers with an already known, available source identity. */
+unsigned short mem_cgroup_memcomp_id_get(struct page *page)
+{
+	unsigned short id;
+
+	WARN_ON_ONCE(mem_cgroup_memcomp_id_get_checked(page, &id));
+	return id;
+}
+
+/* The caller keeps its existing ID reference until this operation returns. */
+bool mem_cgroup_memcomp_id_get_ref(unsigned short id)
+{
+	struct mem_cgroup *memcg;
+	bool got;
+
+	if (!id)
+		return true;
+	if (mem_cgroup_disabled())
+		return false;
+
+	rcu_read_lock();
+	memcg = mem_cgroup_from_id(id);
+	got = memcg && atomic_inc_not_zero(&memcg->id.ref);
+	rcu_read_unlock();
+	return got;
+}
+
+void mem_cgroup_memcomp_id_put(unsigned short id)
+{
+	struct mem_cgroup *memcg;
+
+	if (!id || mem_cgroup_disabled())
+		return;
+	rcu_read_lock();
+	memcg = mem_cgroup_from_id(id);
+	if (!WARN_ON_ONCE(!memcg))
+		mem_cgroup_id_put(memcg);
+	rcu_read_unlock();
+}
+#endif
+
+#ifdef CONFIG_MEMCOMP
+/*
+ * One byte ledger per source object owner. The resident page charge and
+ * the immutable source ID are separate from this reparentable charge.
+ */
+/*
+ * Same source selection as native swapin, with no disk swap charge.
+ * The caller commits only after installing the anonymous rmap or mapping.
+ */
+int mem_cgroup_try_charge_memcomp(struct page *page, struct mm_struct *mm,
+				  gfp_t gfp, unsigned short id,
+				  struct mem_cgroup **memcgp)
+{
+	struct mem_cgroup *memcg;
+	int ret;
+
+	if (mem_cgroup_disabled()) {
+		*memcgp = NULL;
+		return 0;
+	}
+
+	rcu_read_lock();
+	memcg = mem_cgroup_from_id(id);
+	if (memcg && !css_tryget_online(&memcg->css))
+		memcg = NULL;
+	rcu_read_unlock();
+	if (!memcg)
+		memcg = get_mem_cgroup_from_mm(mm);
+
+	ret = try_charge(memcg, gfp, 1U << compound_order(page));
+	css_put(&memcg->css);
+	*memcgp = ret ? NULL : memcg;
+	return ret;
+}
+
+static DEFINE_SPINLOCK(memcomp_objcg_lock);
+
+struct obj_cgroup *get_obj_cgroup_from_memcomp_page(struct page *page)
+{
+	struct mem_cgroup *memcg = page_memcg(page);
+	struct obj_cgroup *objcg = NULL;
+	unsigned long flags;
+
+	if (!memcg || mem_cgroup_disabled())
+		return NULL;
+
+	spin_lock_irqsave(&memcomp_objcg_lock, flags);
+	while (!mem_cgroup_is_root(memcg)) {
+		objcg = memcg->memcomp_objcg;
+		if (objcg) {
+			obj_cgroup_get(objcg);
+			break;
+		}
+		memcg = mem_cgroup_from_css(memcg->css.parent);
+	}
+	spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+	return objcg;
+}
+
+struct mem_cgroup *get_mem_cgroup_from_objcg(struct obj_cgroup *objcg)
+{
+	struct mem_cgroup *memcg;
+	unsigned long flags;
+
+	spin_lock_irqsave(&memcomp_objcg_lock, flags);
+	memcg = objcg->memcg;
+	css_get(&memcg->css);
+	spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+	return memcg;
+}
+
+static unsigned long objcg_pages(unsigned long bytes)
+{
+	return DIV_ROUND_UP(bytes, PAGE_SIZE);
+}
+
+int obj_cgroup_charge(struct obj_cgroup *objcg, gfp_t gfp, size_t bytes)
+{
+	struct mem_cgroup *memcg;
+	unsigned long flags;
+	unsigned int delta, reserved;
+	int ret;
+
+	for (;;) {
+		spin_lock_irqsave(&memcomp_objcg_lock, flags);
+		memcg = objcg->memcg;
+		if (mem_cgroup_is_root(memcg)) {
+			objcg->bytes += bytes;
+			spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+			return 0;
+		}
+		delta = objcg_pages(objcg->bytes + bytes) - objcg_pages(objcg->bytes);
+		if (!delta) {
+			objcg->bytes += bytes;
+			spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+			return 0;
+		}
+		css_get(&memcg->css);
+		spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+
+		/* Charging may reclaim a MemComp object owned by this ledger. */
+		reserved = delta;
+		ret = try_charge(memcg, gfp, reserved);
+		spin_lock_irqsave(&memcomp_objcg_lock, flags);
+		if (objcg->memcg != memcg) {
+			spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+			if (!ret)
+				cancel_charge(memcg, reserved);
+			css_put(&memcg->css);
+			continue;
+		}
+		if (ret) {
+			spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+			css_put(&memcg->css);
+			return ret;
+		}
+		delta = objcg_pages(objcg->bytes + bytes) - objcg_pages(objcg->bytes);
+		if (delta <= reserved)
+			objcg->bytes += bytes;
+		spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+		if (delta <= reserved) {
+			if (reserved != delta)
+				cancel_charge(memcg, reserved - delta);
+			css_put(&memcg->css);
+			return 0;
+		}
+		cancel_charge(memcg, reserved);
+		css_put(&memcg->css);
+	}
+}
+
+void obj_cgroup_uncharge(struct obj_cgroup *objcg, size_t bytes)
+{
+	struct mem_cgroup *memcg;
+	unsigned long flags, old_bytes;
+	unsigned int delta;
+
+	spin_lock_irqsave(&memcomp_objcg_lock, flags);
+	old_bytes = objcg->bytes;
+	if (WARN_ON_ONCE(bytes > old_bytes)) {
+		spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+		return;
+	}
+	memcg = objcg->memcg;
+	objcg->bytes -= bytes;
+	delta = objcg_pages(old_bytes) - objcg_pages(objcg->bytes);
+	spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+	if (delta)
+		cancel_charge(memcg, delta);
+}
+
+static void memcomp_objcg_release(struct kref *ref)
+{
+	struct obj_cgroup *objcg = container_of(ref, struct obj_cgroup, ref);
+	struct mem_cgroup *memcg;
+	unsigned long flags;
+
+	spin_lock_irqsave(&memcomp_objcg_lock, flags);
+	WARN_ON_ONCE(objcg->bytes);
+	memcg = objcg->memcg;
+	list_del(&objcg->list);
+	spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+	css_put(&memcg->css);
+	kfree(objcg);
+}
+
+void obj_cgroup_put(struct obj_cgroup *objcg)
+{
+	if (objcg)
+		kref_put(&objcg->ref, memcomp_objcg_release);
+}
+
+static int memcomp_objcg_online(struct mem_cgroup *memcg)
+{
+	struct obj_cgroup *objcg;
+	unsigned long flags;
+
+	if (mem_cgroup_is_root(memcg))
+		return 0;
+	objcg = kzalloc(sizeof(*objcg), GFP_KERNEL);
+	if (!objcg)
+		return -ENOMEM;
+	kref_init(&objcg->ref);
+	css_get(&memcg->css);
+	objcg->memcg = memcg;
+
+	spin_lock_irqsave(&memcomp_objcg_lock, flags);
+	memcg->memcomp_objcg = objcg;
+	list_add(&objcg->list, &memcg->memcomp_objcgs);
+	spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+	return 0;
+}
+
+static void memcomp_objcg_move_charge(struct page_counter *old,
+				      struct page_counter *new,
+				      unsigned long pages, bool root)
+{
+	if (old->parent == new && !root) {
+		page_counter_cancel(old, pages);
+	} else {
+		if (!root)
+			page_counter_charge(new, pages);
+		page_counter_uncharge(old, pages);
+	}
+}
+
+static void memcomp_objcg_offline(struct mem_cgroup *memcg)
+{
+	struct mem_cgroup *parent = mem_cgroup_from_css(memcg->css.parent);
+	struct obj_cgroup *active, *objcg;
+	unsigned long flags, pages;
+	bool root;
+
+	if (!parent)
+		return;
+	spin_lock_irqsave(&memcomp_objcg_lock, flags);
+	active = memcg->memcomp_objcg;
+	memcg->memcomp_objcg = NULL;
+	while (!mem_cgroup_is_root(parent) && !parent->memcomp_objcg)
+		parent = mem_cgroup_from_css(parent->css.parent);
+	root = mem_cgroup_is_root(parent);
+
+	list_for_each_entry(objcg, &memcg->memcomp_objcgs, list) {
+		pages = objcg_pages(objcg->bytes);
+		if (pages) {
+			memcomp_objcg_move_charge(&memcg->memory, &parent->memory,
+						  pages, root);
+			if (do_memsw_account())
+				memcomp_objcg_move_charge(&memcg->memsw,
+							  &parent->memsw, pages, root);
+			if (!root)
+				css_get_many(&parent->css, pages);
+			css_put_many(&memcg->css, pages);
+		}
+		css_get(&parent->css);
+		objcg->memcg = parent;
+		css_put(&memcg->css);
+	}
+	list_splice_init(&memcg->memcomp_objcgs, &parent->memcomp_objcgs);
+	spin_unlock_irqrestore(&memcomp_objcg_lock, flags);
+
+	obj_cgroup_put(active);
+}
+#endif
+
 static int alloc_mem_cgroup_per_node_info(struct mem_cgroup *memcg, int node)
 {
 	struct mem_cgroup_per_node *pn;
@@ -4563,6 +4880,9 @@ static struct mem_cgroup *mem_cgroup_alloc(void)
 	INIT_WORK(&memcg->high_work, high_work_func);
 	memcg->last_scanned_node = MAX_NUMNODES;
 	INIT_LIST_HEAD(&memcg->oom_notify);
+#ifdef CONFIG_MEMCOMP
+	INIT_LIST_HEAD(&memcg->memcomp_objcgs);
+#endif
 	mutex_init(&memcg->thresholds_lock);
 	spin_lock_init(&memcg->move_lock);
 	vmpressure_init(&memcg->vmpressure);
@@ -4657,6 +4977,13 @@ static int mem_cgroup_css_online(struct cgroup_subsys_state *css)
 		return -ENOMEM;
 	}
 
+#ifdef CONFIG_MEMCOMP
+	if (memcomp_objcg_online(memcg)) {
+		mem_cgroup_id_remove(memcg);
+		return -ENOMEM;
+	}
+#endif
+
 	/* Online state pins memcg ID, memcg ID pins CSS */
 	atomic_set(&memcg->id.ref, 1);
 	css_get(css);
@@ -4685,6 +5012,9 @@ static void mem_cgroup_css_offline(struct cgroup_subsys_state *css)
 
 	memcg_offline_kmem(memcg);
 	wb_memcg_offline(memcg);
+#ifdef CONFIG_MEMCOMP
+	memcomp_objcg_offline(memcg);
+#endif
 
 	mem_cgroup_id_put(memcg);
 }

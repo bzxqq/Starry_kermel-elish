@@ -22,6 +22,8 @@ TEST_GEN_FILES += userfaultfd
 TEST_GEN_FILES += va_128TBswitch
 TEST_GEN_FILES += virtual_address_range
 
+TEST_GEN_PROGS += memcomp_selftest
+
 TEST_PROGS := run_vmtests
 
 TEST_FILES := test_vmalloc.sh
@@ -32,3 +34,6 @@ include ../lib.mk
 $(OUTPUT)/userfaultfd: LDLIBS += -lpthread
 
 $(OUTPUT)/mlock-random-test: LDLIBS += -lcap
+
+$(OUTPUT)/memcomp_selftest: memcomp.c ../kselftest.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) $(TARGET_ARCH) $< $(LDLIBS) -o $@

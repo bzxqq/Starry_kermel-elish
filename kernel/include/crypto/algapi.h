@@ -27,6 +27,11 @@
 #define MAX_CIPHER_BLOCKSIZE		16
 #define MAX_CIPHER_ALIGNMASK		15
 
+#define CRYPTO_MSG_ALG_LOADED 0x100
+
+struct notifier_block;
+int crypto_register_notifier(struct notifier_block *nb);
+
 struct crypto_aead;
 struct crypto_instance;
 struct module;

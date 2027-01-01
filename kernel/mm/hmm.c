@@ -527,7 +527,7 @@ static int hmm_vma_handle_pte(struct mm_walk *walk, unsigned long addr,
 	if (!pte_present(pte)) {
 		swp_entry_t entry = pte_to_swp_entry(pte);
 
-		if (!non_swap_entry(entry)) {
+		if (!non_swap_entry(entry) || is_memcomp_entry(entry)) {
 			if (fault || write_fault)
 				goto fault;
 			return 0;

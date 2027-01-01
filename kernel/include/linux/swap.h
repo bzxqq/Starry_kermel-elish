@@ -89,9 +89,17 @@ static inline int current_is_kswapd(void)
 #define SWP_HWPOISON_NUM 0
 #endif
 
+#ifdef CONFIG_MEMCOMP
+#define SWP_MEMCOMP_NUM 1
+#define SWP_MEMCOMP (MAX_SWAPFILES + SWP_HWPOISON_NUM + \
+		     SWP_MIGRATION_NUM + SWP_DEVICE_NUM)
+#else
+#define SWP_MEMCOMP_NUM 0
+#endif
+
 #define MAX_SWAPFILES \
 	((1 << MAX_SWAPFILES_SHIFT) - SWP_DEVICE_NUM - \
-	SWP_MIGRATION_NUM - SWP_HWPOISON_NUM)
+	SWP_MIGRATION_NUM - SWP_HWPOISON_NUM - SWP_MEMCOMP_NUM)
 
 /*
  * Magic header for a swap area. The first part of the union is
@@ -240,6 +248,10 @@ struct swap_info_struct {
 	signed char	type;		/* strange name for an index */
 	unsigned int	max;		/* extent of the swap_map */
 	unsigned char *swap_map;	/* vmalloc'ed array of usage counts */
+#ifdef CONFIG_MEMCOMP
+	/* Tags real swap slots holding MemComp transport payloads. */
+	unsigned long *memcomp_transport;
+#endif
 	struct swap_cluster_info *cluster_info; /* cluster info. Only for SSD */
 	struct swap_cluster_list free_clusters; /* free clusters list */
 	unsigned int lowest_bit;	/* index of first free in swap_map */
@@ -291,6 +303,36 @@ struct swap_info_struct {
 					   */
 };
 
+#ifdef CONFIG_MEMCOMP
+/* The caller keeps the device alive and owns the allocated swap slot. */
+static inline void swap_memcomp_transport_set(struct swap_info_struct *si,
+					      unsigned long offset)
+{
+	set_bit(offset, si->memcomp_transport);
+}
+
+/* A locked swapcache page holds SWAP_HAS_CACHE, so the bit is stable. */
+static inline bool swap_memcomp_transport_test(struct swap_info_struct *si,
+					       unsigned long offset)
+{
+	return test_bit(offset, si->memcomp_transport);
+}
+
+static inline void swap_memcomp_transport_clear(struct swap_info_struct *si,
+						unsigned long offset,
+						unsigned int nr)
+{
+	unsigned int i;
+
+	/* Adjacent slots can be freed under different cluster locks. */
+	for (i = 0; i < nr; i++)
+		clear_bit(offset + i, si->memcomp_transport);
+}
+
+int swap_memcomp_transport_alloc(struct swap_info_struct *si);
+void swap_memcomp_transport_free(struct swap_info_struct *si);
+#endif
+
 #ifdef CONFIG_64BIT
 #define SWAP_RA_ORDER_CEILING	5
 #else
@@ -312,6 +354,9 @@ struct vma_swap_readahead {
 
 /* linux/mm/workingset.c */
 void *workingset_eviction(struct address_space *mapping, struct page *page);
+#ifdef CONFIG_MEMCOMP
+void *workingset_memcomp_eviction(struct page *page, struct mem_cgroup *target_memcg);
+#endif
 void workingset_refault(struct page *page, void *shadow);
 void workingset_activation(struct page *page);
 
@@ -391,6 +436,9 @@ extern void kswapd_stop(int nid);
 
 /* linux/mm/page_io.c */
 extern int swap_readpage(struct page *page, bool do_poll);
+#ifdef CONFIG_MEMCOMP
+void swap_readpage_memcomp(struct page *page);
+#endif
 extern int swap_writepage(struct page *page, struct writeback_control *wbc);
 extern void end_swap_bio_write(struct bio *bio);
 extern int __swap_writepage(struct page *page, struct writeback_control *wbc,

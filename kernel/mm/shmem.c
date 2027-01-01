@@ -66,6 +66,7 @@ static struct vfsmount *shm_mnt;
 #include <linux/splice.h>
 #include <linux/security.h>
 #include <linux/swapops.h>
+#include <linux/memcomp.h>
 #include <linux/mempolicy.h>
 #include <linux/namei.h>
 #include <linux/ctype.h>
@@ -84,6 +85,9 @@ static struct vfsmount *shm_mnt;
 #include <linux/pgtable.h>
 
 #include "internal.h"
+#ifdef CONFIG_MEMCOMP
+#include "memcomp/page.h"
+#endif
 
 #ifdef CONFIG_MEMFD_ASHMEM_SHIM
 #include "memfd-ashmem-shim.h"
@@ -682,16 +686,35 @@ static void shmem_delete_from_page_cache(struct page *page, void *radswap)
 {
 	struct address_space *mapping = page->mapping;
 	int error;
+#ifdef CONFIG_MEMCOMP
+	struct memcomp_ref ref = { };
+	swp_entry_t entry = radix_to_swp_entry(radswap);
+
+	/* Truncate can remove the cache owner immediately after XA unlock. */
+	if (is_memcomp_entry(entry) && swp_offset(entry))
+		BUG_ON(!memcomp_load_folio_pin(swp_offset(entry), &ref));
+#endif
 
 	VM_BUG_ON_PAGE(PageCompound(page), page);
 
 	xa_lock_irq(&mapping->i_pages);
 	error = shmem_radix_tree_replace(mapping, page->index, page, radswap);
+#ifdef CONFIG_MEMCOMP
+	if (!error && is_memcomp_entry(entry) && !swp_offset(entry))
+		memcomp_publish_cache_zero();
+#endif
 	page->mapping = NULL;
 	mapping->nrpages--;
 	__dec_node_page_state(page, NR_FILE_PAGES);
 	__dec_node_page_state(page, NR_SHMEM);
 	xa_unlock_irq(&mapping->i_pages);
+#ifdef CONFIG_MEMCOMP
+	if (ref.slot) {
+		if (!error)
+			memcomp_publish_cache_eviction(page_folio(page), &ref);
+		memcomp_load_folio_abort(&ref);
+	}
+#endif
 	put_page(page);
 	BUG_ON(error);
 }
@@ -702,12 +725,16 @@ static void shmem_delete_from_page_cache(struct page *page, void *radswap)
 static int shmem_free_swap(struct address_space *mapping,
 			   pgoff_t index, void *radswap)
 {
+	swp_entry_t entry = radix_to_swp_entry(radswap);
 	void *old;
 
 	old = xa_cmpxchg_irq(&mapping->i_pages, index, radswap, NULL, 0);
 	if (old != radswap)
 		return -ENOENT;
-	free_swap_and_cache(radix_to_swp_entry(radswap));
+	if (is_memcomp_entry(entry))
+		memcomp_invalidate_cache(swp_offset(entry));
+	else
+		free_swap_and_cache(entry);
 	return 0;
 }
 
@@ -1315,7 +1342,7 @@ static int shmem_writepage(struct page *page, struct writeback_control *wbc)
 	info = SHMEM_I(inode);
 	if (info->flags & VM_LOCKED)
 		goto redirty;
-	if (!total_swap_pages)
+	if (!total_swap_pages && !memcomp_available())
 		goto redirty;
 
 	/*
@@ -1362,6 +1389,31 @@ static int shmem_writepage(struct page *page, struct writeback_control *wbc)
 		SetPageUptodate(page);
 	}
 
+#ifdef CONFIG_MEMCOMP
+	if (memcomp_available()) {
+		unsigned long token;
+
+		memcomp_count_initial_compress();
+		if (memcomp_store_cache(page_folio(page), &token)) {
+			swp_entry_t entry = make_memcomp_entry(token);
+
+			mutex_lock(&shmem_swaplist_mutex);
+			if (list_empty(&info->swaplist))
+				list_add_tail(&info->swaplist, &shmem_swaplist);
+			spin_lock_irq(&info->lock);
+			shmem_recalc_inode(inode);
+			info->swapped++;
+			spin_unlock_irq(&info->lock);
+			shmem_delete_from_page_cache(page, swp_to_radix_entry(entry));
+			mutex_unlock(&shmem_swaplist_mutex);
+			set_page_private(page, entry.val);
+			unlock_page(page);
+			return 0;
+		}
+		if (total_swap_pages)
+			memcomp_count_normal_swap_fallback();
+	}
+#endif
 	swap = get_swap_page(page);
 	if (!swap.val)
 		goto redirty;
@@ -1655,6 +1707,87 @@ static int shmem_swapin_page(struct inode *inode, pgoff_t index,
 	VM_BUG_ON(!*pagep || !xa_is_value(*pagep));
 	swap = radix_to_swp_entry(*pagep);
 	*pagep = NULL;
+
+#ifdef CONFIG_MEMCOMP
+	if (is_memcomp_entry(swap)) {
+		struct memcomp_ref ref = { };
+		unsigned long token = swp_offset(swap);
+
+		if (!shmem_confirm_swap(mapping, index, swap))
+			return -EEXIST;
+		if (token && !memcomp_load_folio_pin(token, &ref))
+			return -EEXIST;
+
+		/* The 4.19 shmem shadow retains the inode's block charge. */
+		page = shmem_alloc_page(gfp, info, index);
+		if (!page) {
+			error = -ENOMEM;
+			goto memcomp_put;
+		}
+		__SetPageLocked(page);
+		__SetPageSwapBacked(page);
+
+		if (token) {
+			error = memcomp_try_charge_folio(&ref, page_folio(page),
+						 charge_mm, gfp & GFP_RECLAIM_MASK,
+						 &memcg);
+		} else {
+			error = mem_cgroup_try_charge_delay(page, charge_mm,
+						    gfp & GFP_RECLAIM_MASK, &memcg, false);
+		}
+		if (error)
+			goto memcomp_free;
+		if (!shmem_confirm_swap(mapping, index, swap)) {
+			error = -EEXIST;
+			goto memcomp_cancel;
+		}
+
+		error = token ? memcomp_load_folio(&ref, page_folio(page)) :
+				memcomp_load_folio_zero(page_folio(page));
+		if (error) {
+			if (error == -EAGAIN ||
+			    !shmem_confirm_swap(mapping, index, swap))
+				error = -EEXIST;
+			goto memcomp_cancel;
+		}
+
+		error = shmem_add_to_page_cache(page, mapping, index,
+					       swp_to_radix_entry(swap));
+		if (error)
+			goto memcomp_cancel;
+		mem_cgroup_commit_charge(page, memcg, false, false);
+
+		spin_lock_irq(&info->lock);
+		info->swapped--;
+		shmem_recalc_inode(inode);
+		spin_unlock_irq(&info->lock);
+
+		if (token && fault_type) {
+			*fault_type |= VM_FAULT_MAJOR;
+			count_vm_event(PGMAJFAULT);
+			count_memcg_event_mm(charge_mm, PGMAJFAULT);
+		}
+		if (sgp == SGP_WRITE)
+			mark_page_accessed(page);
+		set_page_dirty(page);
+		if (token)
+			memcomp_load_folio_commit(&ref);
+		else
+			memcomp_invalidate_cache(0);
+		lru_cache_add_anon(page);
+		*pagep = page;
+		return 0;
+
+memcomp_cancel:
+		mem_cgroup_cancel_charge(page, memcg, false);
+memcomp_free:
+		unlock_page(page);
+		put_page(page);
+memcomp_put:
+		memcomp_load_folio_abort(&ref);
+		return error;
+	}
+#endif
 
 	/* Look it up and read it in.. */
 	page = lookup_swap_cache(swap, NULL, 0);

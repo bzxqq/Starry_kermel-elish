@@ -124,6 +124,7 @@ struct qmp_reg_val {
 struct msm_ssphy_qmp {
 	struct usb_phy		phy;
 	void __iomem		*base;
+	bool			has_dp_tuning_regs;
 	void __iomem		*vls_clamp_reg;
 	void __iomem		*pcs_clamp_enable_reg;
 	void __iomem		*tcsr_usb3_dp_phymode;
@@ -537,9 +538,10 @@ static int msm_ssphy_qmp_init(struct usb_phy *uphy)
 		goto fail;
 	}
 
-	/* Update the xiaomi modified PHY QMP registers */
-	msm_ssphy_xiaomi_update_write(uphy);
-	msm_ssphy_xiaomi_update_read(uphy);
+	if (phy->has_dp_tuning_regs) {
+		msm_ssphy_xiaomi_update_write(uphy);
+		msm_ssphy_xiaomi_update_read(uphy);
+	}
 
 	/* perform software reset of PHY common logic */
 	if (phy->phy.type == USB_PHY_TYPE_USB3_AND_DP &&
@@ -1054,6 +1056,10 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 	 * For USB QMP DP combo PHY, common set of registers shall be accessed
 	 * by DP driver as well.
 	 */
+	/* The standalone USB3 PHY has only a 4 KiB register window. */
+	phy->has_dp_tuning_regs = phy->phy.type == USB_PHY_TYPE_USB3_AND_DP &&
+		resource_size(res) >= USB3_DP_PCS_G12S1_TXDEEMPH_M3P5DB + sizeof(u32);
+
 	phy->base = devm_ioremap_nocache(dev, res->start, resource_size(res));
 	if (IS_ERR_OR_NULL(phy->base)) {
 		ret = PTR_ERR(phy->base);

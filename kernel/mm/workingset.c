@@ -341,6 +341,41 @@ void *workingset_eviction(struct address_space *mapping, struct page *page)
 	return pack_shadow(memcgid, pgdat, eviction, PageWorkingset(page));
 }
 
+#ifdef CONFIG_MEMCOMP
+/*
+ * Anonymous sources are frozen. A shmem source still holds the cache
+ * reference while it publishes the committed replacement.
+ */
+void *workingset_memcomp_eviction(struct page *page,
+				 struct mem_cgroup *target_memcg)
+{
+	struct pglist_data *pgdat = page_pgdat(page);
+	struct lruvec *lruvec;
+	unsigned long eviction;
+
+	VM_BUG_ON_PAGE(PageLRU(page), page);
+	VM_BUG_ON_PAGE(!PageLocked(page), page);
+	if (lru_gen_enabled())
+		return lru_gen_eviction(page);
+
+	/*
+	 * Shmem and global reclaim pass NULL. Unlike newer kernels, 4.19
+	 * requires a concrete memcg for both the lruvec and shadow ID.
+	 * Match workingset_eviction() and skip uncharged pages.
+	 */
+	if (!target_memcg)
+		target_memcg = page_memcg(page);
+	if (!mem_cgroup_disabled() && !target_memcg)
+		return NULL;
+
+	lruvec = mem_cgroup_lruvec(pgdat, target_memcg);
+	eviction = atomic_long_add_return(1UL << compound_order(page),
+					  &lruvec->inactive_age);
+	return pack_shadow(mem_cgroup_id(target_memcg), pgdat,
+			   eviction >> bucket_order, PageWorkingset(page));
+}
+#endif
+
 /**
  * workingset_refault - evaluate the refault of a previously evicted page
  * @page: the freshly allocated replacement page

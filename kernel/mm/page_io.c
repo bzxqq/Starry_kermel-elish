@@ -299,34 +299,19 @@ out:
 	return ret;
 }
 
-int swap_readpage(struct page *page, bool synchronous)
+static int swap_readpage_common(struct page *page, bool synchronous,
+				struct swap_info_struct *sis)
 {
 	struct bio *bio;
 	int ret = 0;
-	struct swap_info_struct *sis = page_swap_info(page);
 	blk_qc_t qc;
 	struct gendisk *disk;
-	unsigned long pflags;
 
 	VM_BUG_ON_PAGE(!PageSwapCache(page) && !synchronous, page);
 	VM_BUG_ON_PAGE(!PageLocked(page), page);
 	VM_BUG_ON_PAGE(PageUptodate(page), page);
 
-	/*
-	 * Count submission time as memory stall. When the device is congested,
-	 * or the submitting cgroup IO-throttled, submission can be a
-	 * significant part of overall IO time.
-	 */
-	psi_memstall_enter(&pflags);
-
-	ret = frontswap_load(page);
-	if (IS_ENABLED(CONFIG_MEMCOMP) && ret == -EIO) {
-		/* Do not substitute stale block contents for a damaged slot. */
-		SetPageError(page);
-		unlock_page(page);
-		goto out;
-	}
-	if (!ret) {
+	if (frontswap_load(page) == 0) {
 		SetPageUptodate(page);
 		unlock_page(page);
 		goto out;
@@ -378,9 +363,34 @@ int swap_readpage(struct page *page, bool synchronous)
 	bio_put(bio);
 
 out:
+	return ret;
+}
+
+int swap_readpage(struct page *page, bool synchronous)
+{
+	unsigned long pflags;
+	int ret;
+
+	/*
+	 * Count submission time as memory stall. When the device is congested,
+	 * or the submitting cgroup IO-throttled, submission can be a
+	 * significant part of overall IO time.
+	 */
+	psi_memstall_enter(&pflags);
+	ret = swap_readpage_common(page, synchronous, page_swap_info(page));
 	psi_memstall_leave(&pflags);
 	return ret;
 }
+
+#ifdef CONFIG_MEMCOMP
+/* The fault path accounts for the original page, including this read. */
+void swap_readpage_memcomp(struct page *page)
+{
+	struct swap_info_struct *sis = page_swap_info(page);
+
+	swap_readpage_common(page, sis->flags & SWP_SYNCHRONOUS_IO, sis);
+}
+#endif
 
 int swap_set_page_dirty(struct page *page)
 {

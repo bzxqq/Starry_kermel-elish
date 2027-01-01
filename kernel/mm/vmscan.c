@@ -60,6 +60,10 @@
 #include <asm/div64.h>
 
 #include <linux/swapops.h>
+#include <linux/memcomp.h>
+#ifdef CONFIG_MEMCOMP
+#include "memcomp/page.h"
+#endif
 #include <linux/balloon_compaction.h>
 
 #include "internal.h"
@@ -359,8 +363,8 @@ unsigned long zone_reclaimable_pages(struct zone *zone)
 
 	nr = zone_page_state_snapshot(zone, NR_ZONE_INACTIVE_FILE) +
 		zone_page_state_snapshot(zone, NR_ZONE_ACTIVE_FILE);
-	if (get_nr_swap_pages() > 0
-			|| IS_ENABLED(CONFIG_HAVE_LOW_MEMORY_KILLER))
+	if (get_nr_swap_pages() > 0 || memcomp_available() ||
+	    IS_ENABLED(CONFIG_HAVE_LOW_MEMORY_KILLER))
 		nr += zone_page_state_snapshot(zone, NR_ZONE_INACTIVE_ANON) +
 			zone_page_state_snapshot(zone, NR_ZONE_ACTIVE_ANON);
 	/*
@@ -1145,6 +1149,68 @@ static void page_check_dirty_writeback(struct page *page,
 		mapping->a_ops->is_dirty_writeback(page, dirty, writeback);
 }
 
+#ifdef CONFIG_MEMCOMP
+/*
+ * Only take singly mapped base pages. The 4.19 unmap path must finish
+ * invalidating writable translations before the compressor reads the page.
+ */
+enum memcomp_result {
+	MC_FALLBACK,
+	MC_RETRY,
+	MC_RECLAIMED,
+};
+
+static enum memcomp_result try_memcomp_anon(struct page *page,
+					     struct scan_control *sc,
+					     enum ttu_flags flags)
+{
+	struct folio *folio = page_folio(page);
+	struct memcomp_reclaim_ctx *ctx;
+	enum memcomp_reclaim_source source;
+
+	if (!sc->may_swap || !memcomp_available() || PageCompound(page) ||
+	    page_mapcount(page) != 1 || page_count(page) != 2 ||
+	    !memcomp_reserve_eligible(folio))
+		return MC_FALLBACK;
+	if (memcomp_folio_incompressible(folio)) {
+		memcomp_count_anon_fail(MEMCOMP_ANON_INCOMPRESSIBLE_SKIP, 1);
+		return MC_FALLBACK;
+	}
+	if (!memcomp_reserve(folio))
+		return MC_FALLBACK;
+
+	source = current_is_kswapd() ? MEMCOMP_RECLAIM_KSWAPD :
+				       MEMCOMP_RECLAIM_DIRECT;
+	ctx = memcomp_reclaim_ctx_get(1, source);
+	if (!ctx) {
+		memcomp_rollback_folio(folio);
+		return MC_FALLBACK;
+	}
+
+	if (!try_to_unmap(page, flags & ~TTU_BATCH_FLUSH, sc->target_vma)) {
+		memcomp_count_anon_fail(MEMCOMP_ANON_UNMAP_FAIL, 1);
+		memcomp_reclaim_ctx_put(ctx);
+		memcomp_rollback_folio(folio);
+		return MC_RETRY;
+	}
+
+	/* The store consumes ctx even on failure. Restore pending PTEs first. */
+	memcomp_count_initial_compress();
+	if (!memcomp_store_after_unmap(folio, &ctx)) {
+		memcomp_rollback_folio(folio);
+		return MC_RETRY;
+	}
+	if (!memcomp_release_folio_reclaim(folio, sc->target_mem_cgroup)) {
+		/* Committed PTEs own the payload. Drop only the source owner. */
+		memcomp_count_anon_fail(MEMCOMP_ANON_FINISH_FAIL, 1);
+		memcomp_invalidate_folio(folio);
+		return MC_RETRY;
+	}
+	ClearPageDirty(page);
+	return MC_RECLAIMED;
+}
+#endif
+
 /*
  * shrink_page_list() returns the number of reclaimed pages
  */
@@ -1336,6 +1402,19 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 			if (!PageSwapCache(page)) {
 				if (!(sc->gfp_mask & __GFP_IO))
 					goto keep_locked;
+#ifdef CONFIG_MEMCOMP
+				switch (try_memcomp_anon(page, sc, ttu_flags)) {
+				case MC_RECLAIMED:
+					unlock_page(page);
+					goto free_it;
+				case MC_RETRY:
+					goto activate_locked;
+				case MC_FALLBACK:
+					if (!total_swap_pages)
+						goto activate_locked;
+					break;
+				}
+#endif
 				if (PageTransHuge(page)) {
 					/* cannot split THP, skip it */
 					if (!can_split_huge_page(page, NULL))
@@ -1497,6 +1576,18 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 			}
 		}
 
+#ifdef CONFIG_MEMCOMP
+		if (!mapping && !PageAnon(page) && PageSwapBacked(page) &&
+		    !PagePrivate(page) && !PageSwapCache(page) &&
+		    is_memcomp_entry((swp_entry_t){ .val = page_private(page) })) {
+			/* The shmem xarray owns the token. */
+			set_page_private(page, 0);
+			if (!page_ref_freeze(page, 1))
+				goto keep_locked;
+			unlock_page(page);
+			goto free_it;
+		}
+#endif
 		if (PageAnon(page) && !PageSwapBacked(page)) {
 			/* follow __remove_mapping for reference */
 			if (!page_ref_freeze(page, 1))
@@ -2298,11 +2389,8 @@ static bool inactive_list_is_low(struct lruvec *lruvec, bool file,
 	unsigned long refaults;
 	unsigned long gb;
 
-	/*
-	 * If we don't have swap space, anonymous page deactivation
-	 * is pointless.
-	 */
-	if (!file && !total_swap_pages)
+	/* Both real swap and MemComp can reclaim anonymous pages. */
+	if (!file && !total_swap_pages && !memcomp_available())
 		return false;
 
 	inactive = lruvec_lru_size(lruvec, inactive_lru, sc->reclaim_idx);
@@ -2376,8 +2464,10 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
 	unsigned long ap, fp;
 	enum lru_list lru;
 
-	/* If we have no swap space, do not bother scanning anon pages. */
-	if (!sc->may_swap || mem_cgroup_get_nr_swap_pages(memcg) <= 0) {
+	/* Keep per-memcg swap limits when a swap device is online. */
+	if (!sc->may_swap ||
+	    (mem_cgroup_get_nr_swap_pages(memcg) <= 0 &&
+	     (total_swap_pages || !memcomp_available()))) {
 		scan_balance = SCAN_FILE;
 		goto out;
 	}
@@ -2651,7 +2741,8 @@ static int get_swappiness(struct lruvec *lruvec, struct scan_control *sc)
 {
 	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
 
-	if (mem_cgroup_get_nr_swap_pages(memcg) < MIN_LRU_BATCH)
+	if (mem_cgroup_get_nr_swap_pages(memcg) < MIN_LRU_BATCH &&
+	    (total_swap_pages || !memcomp_available()))
 		return 0;
 
 	return mem_cgroup_swappiness(memcg);
@@ -5399,7 +5490,7 @@ static inline bool should_continue_reclaim(struct pglist_data *pgdat,
 	 */
 	pages_for_compaction = compact_gap(sc->order);
 	inactive_lru_pages = node_page_state(pgdat, NR_INACTIVE_FILE);
-	if (get_nr_swap_pages() > 0)
+	if (get_nr_swap_pages() > 0 || memcomp_available())
 		inactive_lru_pages += node_page_state(pgdat, NR_INACTIVE_ANON);
 	if (sc->nr_reclaimed < pages_for_compaction &&
 			inactive_lru_pages > pages_for_compaction)
@@ -6118,7 +6209,7 @@ static void age_active_anon(struct pglist_data *pgdat,
 		return;
 	}
 
-	if (!total_swap_pages)
+	if (!total_swap_pages && !memcomp_available())
 		return;
 
 	memcg = mem_cgroup_iter(NULL, NULL, NULL);
