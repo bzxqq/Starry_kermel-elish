@@ -21,6 +21,10 @@ build elish_defconfig
 scripts/config --file out/.config --set-str LOCALVERSION "-Starry_Kernel"
 if [[ "${MEMCOMP:-false}" == true ]]; then
     scripts/config --file out/.config -d ZRAM -d ZSWAP -e ZSMALLOC -e MEMCOMP
+    scripts/config --file out/.config -e CRYPTO_LZ4KD --set-str MEMCOMP_DEFAULT_COMPRESSOR lz4kd
+    gcc -O2 -fno-strict-aliasing -fsanitize=address -no-pie -Icrypto/lz4kd \
+        ../elish/check-lz4kd.c crypto/lz4kd/lz4kd_{encode,decode}.c -o out/check-lz4kd
+    out/check-lz4kd
 fi
 build olddefconfig
 grep -x 'CONFIG_LOCALVERSION="-Starry_Kernel"' out/.config
@@ -30,6 +34,8 @@ for opt in MACH_XIAOMI_ELISH TOUCHSCREEN_NT36523_HOSTDL_SPI MILLET KSU MODULES M
 done
 if [[ "${MEMCOMP:-false}" == true ]]; then
     grep -x CONFIG_MEMCOMP=y out/.config
+    grep -x CONFIG_CRYPTO_LZ4KD=y out/.config
+    grep -x 'CONFIG_MEMCOMP_DEFAULT_COMPRESSOR="lz4kd"' out/.config
     grep -x CONFIG_CRYPTO_ZSTD=y out/.config
     grep -x "# CONFIG_ZRAM is not set" out/.config
 else
@@ -47,6 +53,7 @@ cmp out/.config "$embedded_config"
 grep -w kernelsu_init out/System.map
 grep -w lru_gen_add_mm out/System.map
 if [[ "${MEMCOMP:-false}" == true ]]; then
+    grep -w lz4kd_mod_init out/System.map
     grep -w memcomp_init out/System.map
 fi
 grep -F Starry_Kernel out/include/config/kernel.release

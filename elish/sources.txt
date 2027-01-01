@@ -1,3 +1,4 @@
 APTKernel AstideLabs/android_kernel_xiaomi_sm8250 fdecc14161854f940e3448419bcd3f4f7e5825b5
 MGLRU gustarmartins/xiaomi_sm8250_kernel_e404 mglru-staging d1cdf33a81f0..d06f67a302de (backported to APTKernel)
 KernelSU justistab3-bot/elish-ksu-v331-lkm v3.3.2-elish-4.19.325 f5d8648f6aabc94cab7e0c30efcdbb71ea6beafa (built in)
+LZ4KD misaka5202/zram-lkm 9b3be20f6c9de42a7eb438762d0e8bddebdc85b4 extra/lz4kd (independent pages, adapted Crypto API)
